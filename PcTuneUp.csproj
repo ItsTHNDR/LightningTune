@@ -9,6 +9,9 @@
     <ApplicationHighDpiMode>PerMonitorV2</ApplicationHighDpiMode>
     <AssemblyName>PcTuneUp</AssemblyName>
     <RootNamespace>PcTuneUp</RootNamespace>
+    <Version>0.1.0</Version>
+    <Product>PC TuneUp</Product>
+    <Description>PC TuneUp</Description>
     <!-- No designer: controls are built in code, so designer serialization hints don't apply -->
     <NoWarn>$(NoWarn);WFO1000</NoWarn>
   </PropertyGroup>
