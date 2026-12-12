@@ -28,6 +28,9 @@ Each tab has a **Sort** button. The gear opens **Settings**: always run as admin
 - List startup / shortcuts / updates, no changes: `PcTuneUp.exe --list out.txt`
 - Preview image of a tab: `PcTuneUp.exe --screenshot out.png 0` (0-3)
 
+## How the junk list works
+Nothing is hardcoded per PC. Each scan checks a catalog of known cache spots (GPU shader caches, browsers, Discord, Spotify, Steam, Epic, VS Code, dev package caches and more) and only shows the ones that exist on this machine. The After Effects cache folder is read from its prefs. You can add your own folders in Settings (drives, Windows, Program Files and personal folders are refused). System spots only unlock when running as admin, and auto-clean never touches them.
+
 ## Share with others
 Portable build, nothing to install (.NET packed inside, ~55 MB):
 `dotnet publish -c Release -r win-x64 --self-contained true -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true -p:EnableCompressionInSingleFile=true -p:DebugType=none -o dist`

@@ -135,18 +135,56 @@ static class SelfTest
 
             // Settings save/load
             var settingsPath = P(root, "settings.json");
-            new AppSettings { AutoSort = false, AutoCleanFrequency = "Monthly", CleanerTicks = ["Temp files"], Sorts = { ["Startup"] = "Name" } }.Save(settingsPath);
+            new AppSettings { AutoSort = false, AutoCleanFrequency = "Monthly", CleanerChoices = { ["Temp files"] = false }, CustomFolders = [@"D:\x"], Sorts = { ["Startup"] = "Name" } }.Save(settingsPath);
             var loaded = AppSettings.Load(settingsPath);
-            Check(!loaded.AutoSort && loaded.AutoCleanFrequency == "Monthly" && loaded.CleanerTicks!.SequenceEqual(["Temp files"]) && loaded.Sorts["Startup"] == "Name",
-                "settings: save and load round trip");
+            Check(!loaded.AutoSort && loaded.AutoCleanFrequency == "Monthly" && loaded.CleanerChoices["Temp files"] == false
+                  && loaded.CustomFolders.SequenceEqual([@"D:\x"]) && loaded.Sorts["Startup"] == "Name", "settings: save and load round trip");
+
+            // The junk list is built per PC
+            var found = Catalog.Discover(new AppSettings());
+            Check(found.All(i => Catalog.Exists(i)), $"catalog: only spots that exist on this PC ({found.Count} found)");
+            Check(!Catalog.Exists(new FolderItem { Name = "x", Folders = [P(root, "no-such-app", "Cache")] }), "catalog: missing app folder is left out");
+            Check(found.Select(i => i.Id).Distinct().Count() == found.Count, "catalog: no duplicate entries");
+            var custom = P(root, "my-render-cache");
+            Make(custom, "frame.tmp", DateTime.Now.AddDays(-3));
+            var withCustom = Catalog.Discover(new AppSettings { CustomFolders = [custom, P(root, "deleted-folder")] });
+            var mine = withCustom.Where(i => i.Id.StartsWith("custom:")).ToList();
+            Check(mine.Count == 1 && mine[0].Id == "custom:" + custom && mine[0].Measure() == 1000, "catalog: your folder is added and measured, missing ones skipped");
+
+            // After Effects cache folder comes from its prefs file
+            var aePrefs = "[\"Something\"]\n\t\"Folder 1\" = \"C:\\\\nope\"\n[\"Disk Cache Controls\"]\n\t\"Enabled 2\" = \"1\"\n\t\"Folder 7\" = \"X:\\\\AECache\"\n[\"Other\"]\n";
+            Check(Catalog.AeCacheFolders(aePrefs).SequenceEqual([@"X:\AECache"]), "catalog: After Effects cache folder read from prefs");
+
+            // Folders you can't add
+            string home = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
+            Check(FolderGuard.WhyNot(@"C:\") != null, "folder guard: whole drive refused");
+            Check(FolderGuard.WhyNot(Environment.GetFolderPath(Environment.SpecialFolder.Windows) + @"\Temp") != null, "folder guard: Windows folder refused");
+            Check(FolderGuard.WhyNot(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles) + @"\SomeApp\cache") != null, "folder guard: Program Files refused");
+            Check(FolderGuard.WhyNot(home) != null && FolderGuard.WhyNot(Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments)) != null
+                  && FolderGuard.WhyNot(P(home, "Downloads")) != null && FolderGuard.WhyNot(Path.GetDirectoryName(home)!) != null, "folder guard: profile, Documents, Downloads, Users refused");
+            Check(FolderGuard.WhyNot(custom) == null && FolderGuard.WhyNot(P(home, "Downloads", "junk")) == null, "folder guard: a folder inside them is allowed");
+
+            // Admin-only spots
+            var adminDir = P(root, "admin-only");
+            Make(adminDir, "a.tmp", DateTime.Now.AddDays(-3));
+            var adminItem = new FolderItem { Name = "admin", RequiresAdmin = true, Folders = [adminDir] };
+            if (!Util.IsAdmin)
+                Check(adminItem.Clean().SkippedReason == "needs admin" && File.Exists(P(adminDir, "a.tmp")), "admin-only spot skipped when not admin");
+
+            var v010 = new AppSettings { CleanerTicks = ["Temp files"] };
+            Check(v010.Ticked(new TempItem { Name = "Temp files" }) && !v010.Ticked(new FolderItem { Name = "Chrome cache", Folders = [] }) && v010.Ticked(new FolderItem { Name = "Spotify cache", Folders = [] }),
+                "settings: v0.1.0 ticks carry over, new spots use their default");
 
             // What auto-clean would touch
-            var plan = AutoClean.Plan(new AppSettings { CleanerTicks = ["Temp files", "Recycle Bin"], AutoCleanRecycleBin = false });
+            Dictionary<string, bool> Only(params string[] ids) => found.ToDictionary(i => i.Id, i => ids.Contains(i.Id));
+            var plan = AutoClean.Plan(new AppSettings { CleanerChoices = Only("Temp files", "Recycle Bin"), AutoCleanRecycleBin = false });
             Check(plan.Count == 1 && plan[0].Name == "Temp files", "auto-clean: only ticked items, Recycle Bin skipped unless allowed");
-            var plan2 = AutoClean.Plan(new AppSettings { CleanerTicks = ["Temp files"], AutoCleanRecycleBin = true });
+            var plan2 = AutoClean.Plan(new AppSettings { CleanerChoices = Only("Temp files"), AutoCleanRecycleBin = true });
             Check(plan2.Any(i => i is RecycleBinItem) && plan2.Count == 2, "auto-clean: Recycle Bin included when allowed");
             var plan3 = AutoClean.Plan(new AppSettings());
-            Check(plan3.Count == Targets.All().Count(i => i.DefaultOn), "auto-clean: no saved ticks means the default safe set");
+            Check(plan3.Count == found.Count(i => i.DefaultOn && !i.RequiresAdmin), "auto-clean: no saved ticks means the default safe set");
+            Check(AutoClean.Plan(new AppSettings { CleanerChoices = found.ToDictionary(i => i.Id, _ => true) }).All(i => !i.RequiresAdmin),
+                "auto-clean: admin-only spots never scheduled");
 
             // Run on startup (sandbox key)
             const string runTest = @"Software\PcTuneUpSelfTest\Run";

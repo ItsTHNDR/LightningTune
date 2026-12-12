@@ -172,9 +172,10 @@ public abstract class Page : PaintedControl
 
 public sealed class CleanerPage : Page
 {
-    readonly List<JunkItem> items = Targets.All();
+    List<JunkItem> items = [];
     readonly DriveStrip drives = new();
     readonly Dictionary<JunkItem, Row> rows = [];
+    bool building, rescanQueued;
 
     public override string Title => "Cleaner";
 
@@ -182,19 +183,13 @@ public sealed class CleanerPage : Page
     {
         SetTop(drives);
         List.ShowBars = true;
-        foreach (var it in items)
-        {
-            it.Selected = AppSettings.Current.CleanerTicks?.Contains(it.Name) ?? it.DefaultOn;
-            var r = new Row { Tag = it, Title = it.Name, Sub = it.Note, Selected = it.Selected, Pending = true };
-            rows[it] = r;
-            List.Rows.Add(r);
-        }
+        List.EmptyText = "Finding junk on this PC...";
         AddSelectAll();
         AddSort();
         AddButton("Copy report", false, () => { Clipboard.SetText(Report.Build(items, null)); Status.Text = "Report copied to clipboard"; return Task.CompletedTask; });
         AddButton("Rescan", false, RefreshAsync);
         AddButton("Clean selected", true, CleanAsync);
-        Subtitle = $"{items.Count} junk spots";
+        Subtitle = "Junk found on this PC";
     }
 
     protected override List<(string, Comparison<Row>)> SortOptions =>
@@ -204,16 +199,22 @@ public sealed class CleanerPage : Page
         ("Ticked first", SelectedFirst),
     ];
 
-    long SelectedTotal() => items.Where(i => i.Selected && i.LastBlocker == null).Sum(i => i.LastSize);
+    long SelectedTotal() => items.Where(i => i.Selected && i.LastBlocker == null && Allowed(i)).Sum(i => i.LastSize);
+
+    static bool Allowed(JunkItem i) => !i.RequiresAdmin || Util.IsAdmin;
 
     protected override void OnSelectionChanged()
     {
-        foreach (var (it, r) in rows) it.Selected = r.Selected;
-        var ticks = items.Where(i => i.Selected).Select(i => i.Name).ToList();
-        if (AppSettings.Current.CleanerTicks == null || !ticks.SequenceEqual(AppSettings.Current.CleanerTicks))
+        if (!building)
         {
-            AppSettings.Current.CleanerTicks = ticks;
-            AppSettings.Current.Save();
+            var s = AppSettings.Current;
+            bool changed = false;
+            foreach (var (it, r) in rows)
+            {
+                it.Selected = r.Selected;
+                if (Allowed(it) && s.Ticked(it) != it.Selected) { s.CleanerChoices[it.Id] = it.Selected; changed = true; }
+            }
+            if (changed) s.Save();
         }
         UpdateHero();
         base.OnSelectionChanged();
@@ -221,9 +222,30 @@ public sealed class CleanerPage : Page
 
     void UpdateHero()
     {
-        if (items.Any(i => rows[i].Pending)) { HeroValue = "Scanning"; HeroLabel = "checking junk spots..."; return; }
+        if (items.Count == 0 || items.Any(i => rows[i].Pending)) { HeroValue = "Scanning"; HeroLabel = "checking junk spots..."; return; }
         HeroValue = Report.Fmt(SelectedTotal());
-        HeroLabel = $"selected to clean, {Report.Fmt(items.Sum(i => i.LastSize))} found";
+        HeroLabel = $"selected to clean, {Report.Fmt(items.Where(Allowed).Sum(i => i.LastSize))} found";
+    }
+
+    /// <summary>Re-detects what's on this PC (new apps, your folders) and rebuilds the rows.</summary>
+    void Rebuild()
+    {
+        building = true;
+        var s = AppSettings.Current;
+        items = Catalog.Discover(s);
+        rows.Clear();
+        foreach (var it in items)
+        {
+            bool allowed = Allowed(it);
+            it.Selected = allowed && s.Ticked(it);
+            rows[it] = new Row
+            {
+                Tag = it, Title = it.Name, Sub = it.Note, Selected = it.Selected, Pending = true,
+                Locked = !allowed, Warn = allowed ? null : "Needs admin, hit Run as admin to clean this",
+            };
+        }
+        List.Rows = items.Select(i => rows[i]).ToList();
+        building = false;
     }
 
     void SyncRows()
@@ -233,6 +255,7 @@ public sealed class CleanerPage : Page
         {
             r.Right = Report.Fmt(it.LastSize);
             r.Bar = it.LastSize > 0 ? (float)it.LastSize / max : 0;
+            if (r.Locked) continue;
             r.Dim = it.LastBlocker != null;
             r.Warn = it.LastBlocker != null ? $"{AppName(it.LastBlocker)} is open, close it to clean this" : null;
         }
@@ -240,14 +263,18 @@ public sealed class CleanerPage : Page
 
     static string AppName(string p) => p switch
     {
-        "msedge" => "Edge", "chrome" => "Chrome", "AfterFX" => "After Effects", _ => p,
+        "msedge" => "Edge", "chrome" => "Chrome", "AfterFX" => "After Effects", "steam" => "Steam",
+        "steamwebhelper" => "Steam", "slack" => "Slack", "Code" => "VS Code", "brave" => "Brave",
+        "firefox" => "Firefox", "opera" => "Opera", "vivaldi" => "Vivaldi", "UnrealEditor" => "Unreal Editor", _ => p,
     };
 
     public override async Task RefreshAsync()
     {
+        if (Busy) { rescanQueued = true; return; }
         SetBusy(true);
         Badge = null;
-        foreach (var r in rows.Values) r.Pending = true;
+        Status.Text = "Finding junk on this PC...";
+        Rebuild();
         UpdateHero();
         RaiseChanged();
         drives.Reload();
@@ -260,17 +287,18 @@ public sealed class CleanerPage : Page
             SyncRows();
             List.Invalidate();
         }
-        Subtitle = $"{items.Count} junk spots, scanned {DateTime.Now:HH:mm}";
+        Subtitle = $"{items.Count} junk spots found on this PC, scanned {DateTime.Now:HH:mm}";
         Status.Text = "";
         AutoSort();
         SetBusy(false);
         UpdateHero();
         RaiseChanged();
+        if (rescanQueued) { rescanQueued = false; await RefreshAsync(); }
     }
 
     async Task CleanAsync()
     {
-        var picked = items.Where(i => i.Selected).ToList();
+        var picked = items.Where(i => i.Selected && Allowed(i)).ToList();
         if (picked.Count == 0) { Status.Text = "Nothing ticked"; return; }
         string? warn = picked.Any(i => i is RecycleBinItem) ? "The Recycle Bin gets emptied for good. No undo." : null;
         using (var dlg = new ConfirmDialog($"Clean {Report.Fmt(SelectedTotal())}?",

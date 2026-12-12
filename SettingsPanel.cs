@@ -8,6 +8,8 @@ public sealed class SettingsPanel : PaintedControl
     sealed record SwitchItem(string Title, string Desc, Func<bool> Get, Func<bool, bool> Set, Func<bool>? IsEnabled = null) : Item;
     sealed record ChoiceItem(string Title, string[] Options, Func<string> Get, Func<string, bool> Set, Func<bool>? IsEnabled = null) : Item;
     sealed record InfoItem(Func<string> Text) : Item;
+    sealed record ActionItem(string Title, string Desc, string Button, Action Do) : Item;
+    sealed record FolderListItem : Item;
 
     readonly List<Item> items;
     readonly List<(Rectangle Rect, Item? Item, string? Option)> hits = [];
@@ -17,8 +19,12 @@ public sealed class SettingsPanel : PaintedControl
 
     static AppSettings S => AppSettings.Current;
 
-    public SettingsPanel(Action onAutoSortChanged)
+    int scroll, contentHeight;
+    readonly Action foldersChanged;
+
+    public SettingsPanel(Action onAutoSortChanged, Action onFoldersChanged)
     {
+        foldersChanged = onFoldersChanged;
         items =
         [
             new HeaderItem("GENERAL"),
@@ -32,6 +38,10 @@ public sealed class SettingsPanel : PaintedControl
                 }),
             new SwitchItem("Auto sort", "Keeps every list in its chosen sort order",
                 () => S.AutoSort, v => { S.AutoSort = v; S.Save(); if (v) onAutoSortChanged(); return true; }),
+
+            new HeaderItem("CLEANER"),
+            new ActionItem("Your folders", "Extra junk folders to clean, like a render cache", "Add", () => AddFolder(onFoldersChanged)),
+            new FolderListItem(),
 
             new HeaderItem("AUTO-CLEAN"),
             new SwitchItem("Auto-clean", "Cleans your ticked junk on a schedule",
@@ -55,6 +65,33 @@ public sealed class SettingsPanel : PaintedControl
     }
 
     bool Fail(string message) { error = message; return false; }
+
+    void AddFolder(Action changed)
+    {
+        using var dlg = new FolderBrowserDialog { Description = "Pick a junk folder. Everything inside it gets cleaned.", UseDescriptionForTitle = true };
+        if (dlg.ShowDialog(FindForm()) != DialogResult.OK) return;
+        var path = dlg.SelectedPath.TrimEnd('\\');
+        if (FolderGuard.WhyNot(path) is { } why) { Fail(why); return; }
+        if (S.CustomFolders.Contains(path, StringComparer.OrdinalIgnoreCase)) { Fail("That folder is already in the list"); return; }
+        S.CustomFolders.Add(path);
+        S.Save();
+        changed();
+    }
+
+    void RemoveFolder(string path)
+    {
+        S.CustomFolders.RemoveAll(p => p.Equals(path, StringComparison.OrdinalIgnoreCase));
+        S.CleanerChoices.Remove("custom:" + path);
+        S.Save();
+        foldersChanged();
+    }
+
+    protected override void OnMouseWheel(MouseEventArgs e)
+    {
+        int max = Math.Max(0, contentHeight - Height + this.S(60));
+        int next = Math.Clamp(scroll - e.Delta / 120 * this.S(48), 0, max);
+        if (next != scroll) { scroll = next; hoverHit = -1; Invalidate(); }
+    }
 
     static bool Reschedule(string freq, string time)
     {
@@ -100,7 +137,9 @@ public sealed class SettingsPanel : PaintedControl
         if (!CanUse(hit.Item)) return;
         error = null;
         UseWaitCursor = true;
-        if (hit.Item is SwitchItem s) s.Set(!s.Get());
+        if (hit.Item is ActionItem a) a.Do();
+        else if (hit.Item is FolderListItem && hit.Option != null) RemoveFolder(hit.Option);
+        else if (hit.Item is SwitchItem s) s.Set(!s.Get());
         else if (hit.Item is ChoiceItem c && hit.Option != null && hit.Option != c.Get() && !c.Set(hit.Option))
             error ??= "Couldn't update the schedule";
         UseWaitCursor = false;
@@ -114,7 +153,7 @@ public sealed class SettingsPanel : PaintedControl
         using (var pen = new Pen(Theme.Divider)) g.DrawLine(pen, 0, 0, 0, Height);
         hits.Clear();
 
-        int pad = this.S(26), w = Width - pad * 2, y = this.S(24);
+        int pad = this.S(26), w = Width - pad * 2, y = this.S(24) - scroll;
         Theme.Text(g, "Settings", Theme.Title, Theme.TextPrimary, new Rectangle(pad, y, w, this.S(36)), TextFormatFlags.VerticalCenter);
         var close = new Rectangle(Width - pad - this.S(34), y + this.S(1), this.S(34), this.S(34));
         if (hoverHit == 0) Theme.FillRound(g, Theme.CardHover, close, this.S(8));
@@ -172,6 +211,42 @@ public sealed class SettingsPanel : PaintedControl
                     break;
                 }
 
+                case ActionItem a:
+                {
+                    var row = new Rectangle(pad - this.S(10), y, w + this.S(20), this.S(62));
+                    int bw = this.S(64), bh = this.S(30);
+                    var btn = new Rectangle(pad + w - bw, y + (row.Height - bh) / 2, bw, bh);
+                    Theme.FillRound(g, hits.Count == hoverHit ? Theme.AccentButtonHover : Theme.AccentButton, btn, this.S(8));
+                    hits.Add((btn, a, null));
+                    Theme.Text(g, a.Button, Theme.Button, Color.White, btn, TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter);
+                    Theme.Text(g, a.Title, Theme.Name, Theme.TextPrimary, new Rectangle(pad, y + this.S(9), w - bw - this.S(12), this.S(22)), TextFormatFlags.VerticalCenter);
+                    Theme.Text(g, a.Desc, Theme.Small, Theme.TextSecondary, new Rectangle(pad, y + this.S(31), w - bw - this.S(12), this.S(20)), TextFormatFlags.VerticalCenter);
+                    y += row.Height + this.S(2);
+                    break;
+                }
+
+                case FolderListItem:
+                    if (S.CustomFolders.Count == 0)
+                    {
+                        Theme.Text(g, "No folders added", Theme.Small, Theme.TextMuted, new Rectangle(pad, y, w, this.S(24)), TextFormatFlags.VerticalCenter);
+                        y += this.S(30);
+                    }
+                    foreach (var path in S.CustomFolders.ToList())
+                    {
+                        var row = new Rectangle(pad, y, w, this.S(38));
+                        Theme.FillRound(g, Theme.Hex("#242424"), row, this.S(8));
+                        var x = new Rectangle(row.Right - this.S(34), row.Y + this.S(4), this.S(30), this.S(30));
+                        if (hits.Count == hoverHit) Theme.FillRound(g, Theme.CardHover, x, this.S(7));
+                        hits.Add((x, item, path));
+                        Theme.Glyph(g, Theme.GlyphClose, Theme.TextSecondary, x);
+                        TextRenderer.DrawText(g, path, Theme.Small,
+                            new Rectangle(row.X + this.S(12), row.Y, row.Width - this.S(52), row.Height), Directory.Exists(path) ? Theme.TextPrimary : Theme.TextMuted,
+                            TextFormatFlags.VerticalCenter | TextFormatFlags.PathEllipsis | TextFormatFlags.SingleLine | TextFormatFlags.NoPrefix);
+                        y += row.Height + this.S(6);
+                    }
+                    y += this.S(4);
+                    break;
+
                 case InfoItem info:
                     TextRenderer.DrawText(g, info.Text(), Theme.Small, new Rectangle(pad, y + this.S(4), w, this.S(40)), Theme.TextSecondary,
                         TextFormatFlags.WordBreak | TextFormatFlags.NoPrefix);
@@ -186,8 +261,12 @@ public sealed class SettingsPanel : PaintedControl
             int d = this.S(8);
             using (var b = new SolidBrush(Theme.Warning)) g.FillEllipse(b, pad, y + this.S(6), d, d);
             Theme.Text(g, error, Theme.Small, Theme.TextPrimary, new Rectangle(pad + d + this.S(8), y, w - d - this.S(8), this.S(20)), TextFormatFlags.VerticalCenter);
+            y += this.S(24);
         }
+        contentHeight = y + scroll;
 
+        var foot = new Rectangle(0, Height - this.S(60), Width, this.S(60));
+        using (var fb = new SolidBrush(Theme.Hex("#1A1A1A"))) g.FillRectangle(fb, foot.X + 1, foot.Y, foot.Width, foot.Height);
         Theme.Text(g, "Settings save automatically", Theme.Small, Theme.TextMuted,
             new Rectangle(pad, Height - this.S(44), w, this.S(20)), TextFormatFlags.VerticalCenter);
     }

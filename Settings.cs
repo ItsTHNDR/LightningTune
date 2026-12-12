@@ -16,13 +16,29 @@ public sealed class AppSettings
     public string AutoCleanFrequency { get; set; } = "Weekly";   // Daily, Weekly, Monthly
     public string AutoCleanTime { get; set; } = "12:00";
     public bool AutoCleanRecycleBin { get; set; }
-    public List<string>? CleanerTicks { get; set; }
+    /// <summary>Cleaner tick per item id; missing = the item's default.</summary>
+    public Dictionary<string, bool> CleanerChoices { get; set; } = [];
+    public List<string> CustomFolders { get; set; } = [];
     public Dictionary<string, string> Sorts { get; set; } = [];
     public DateTime? LastAutoClean { get; set; }
     public long LastAutoCleanFreed { get; set; }
     public DateTime? LastSeenAutoClean { get; set; }
 
-    public static readonly string Folder = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "PcTuneUp");
+    /// <summary>Old (v0.1.0) saved ticks: a list of names from the fixed list. Read for carry-over only.</summary>
+    public List<string>? CleanerTicks { get; set; }
+
+    static readonly HashSet<string> OldFixedList =
+    [
+        "Temp files", "NVIDIA shader cache", "DirectX shader cache", "Unity package cache", "After Effects disk cache",
+        "Crash dumps & error reports", "Edge cache", "Chrome cache", "Discord cache", "Thumbnail cache", "Recycle Bin",
+    ];
+
+    public bool Ticked(JunkItem i) =>
+        CleanerChoices.TryGetValue(i.Id, out var on) ? on
+        : CleanerTicks != null && OldFixedList.Contains(i.Id) ? CleanerTicks.Contains(i.Id)
+        : i.DefaultOn;
+
+    public static readonly string Folder =Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "PcTuneUp");
     public static string DefaultPath => Path.Combine(Folder, "settings.json");
     public static AppSettings Current { get; private set; } = Load();
 
@@ -147,10 +163,11 @@ public static class AutoCleanTask
 /// <summary>What the scheduled run does: the Cleaner's ticked items with the usual safety rules. Recycle Bin only if allowed.</summary>
 public static class AutoClean
 {
+    /// <summary>The scheduled run isn't elevated, so admin-only spots are left out.</summary>
     public static List<JunkItem> Plan(AppSettings s) =>
-        Targets.All().Where(i => i is RecycleBinItem
+        Catalog.Discover(s).Where(i => !i.RequiresAdmin && (i is RecycleBinItem
             ? s.AutoCleanRecycleBin
-            : s.CleanerTicks?.Contains(i.Name) ?? i.DefaultOn).ToList();
+            : s.Ticked(i))).ToList();
 
     public static int Run()
     {

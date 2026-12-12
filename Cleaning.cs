@@ -18,6 +18,11 @@ public abstract class JunkItem
     public bool DefaultOn { get; init; } = true;
     /// <summary>Process names that must be closed before this gets cleaned.</summary>
     public string[] BlockedBy { get; init; } = [];
+    /// <summary>Only cleanable when the app runs as admin (system folders).</summary>
+    public bool RequiresAdmin { get; init; }
+    /// <summary>Stable id for saved choices (defaults to Name; custom folders use their path).</summary>
+    public string? Key { get; init; }
+    public string Id => Key ?? Name;
 
     public long LastSize { get; set; }
     public string? LastBlocker { get; set; }
@@ -41,6 +46,7 @@ public abstract class JunkItem
     public CleanResult Clean()
     {
         var r = new CleanResult();
+        if (RequiresAdmin && !Util.IsAdmin) { r.SkippedReason = "needs admin"; return r; }
         var blocker = RunningBlocker();
         if (blocker != null) { r.SkippedReason = $"{blocker} is open"; return r; }
         CleanCore(r);

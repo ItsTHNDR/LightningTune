@@ -43,7 +43,7 @@ public sealed class MainForm : Form
         gearBtn.Size = gearBtn.Measure();
         gearBtn.Click += (_, _) => ToggleSettings(true);
 
-        settings = new SettingsPanel(() => { foreach (var p in pages) p.Resort(); }) { Visible = false };
+        settings = new SettingsPanel(() => { foreach (var p in pages) p.Resort(); }, () => _ = pages[0].RefreshAsync()) { Visible = false };
         settings.CloseRequested += () => ToggleSettings(false);
         overlay.Click += (_, _) => ToggleSettings(false);
         slide.Tick += (_, _) => SlideStep();

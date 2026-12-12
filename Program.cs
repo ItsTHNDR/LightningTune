@@ -10,7 +10,7 @@ static class Program
         // PcTuneUp.exe --report out.txt : scan only, write sizes, delete nothing
         if (Arg("--report") is { } reportPath)
         {
-            var items = Targets.All();
+            var items = Catalog.Discover(AppSettings.Current);
             foreach (var it in items) { it.LastSize = it.Measure(); it.LastBlocker = it.RunningBlocker(); }
             File.WriteAllText(reportPath, Report.Build(items, null));
             return 0;
