@@ -33,6 +33,14 @@ public sealed class AppSettings
         "Crash dumps & error reports", "Edge cache", "Chrome cache", "Discord cache", "Thumbnail cache", "Recycle Bin",
     ];
 
+    /// <summary>Auto-clean's own picks (set through Customize). Null = not customized yet: follow the Cleaner's ticks.</summary>
+    public Dictionary<string, bool>? AutoCleanChoices { get; set; }
+
+    public bool AutoCleans(JunkItem i) =>
+        AutoCleanChoices == null ? (i is RecycleBinItem ? AutoCleanRecycleBin : Ticked(i))
+        : AutoCleanChoices.TryGetValue(i.Id, out var on) ? on
+        : i.DefaultOn;
+
     public bool Ticked(JunkItem i) =>
         CleanerChoices.TryGetValue(i.Id, out var on) ? on
         : CleanerTicks != null && OldFixedList.Contains(i.Id) ? CleanerTicks.Contains(i.Id)
@@ -160,14 +168,13 @@ public static class AutoCleanTask
     }
 }
 
-/// <summary>What the scheduled run does: the Cleaner's ticked items with the usual safety rules. Recycle Bin only if allowed.</summary>
+/// <summary>What the scheduled run cleans, with the usual safety rules.</summary>
 public static class AutoClean
 {
-    /// <summary>The scheduled run isn't elevated, so admin-only spots are left out.</summary>
-    public static List<JunkItem> Plan(AppSettings s) =>
-        Catalog.Discover(s).Where(i => !i.RequiresAdmin && (i is RecycleBinItem
-            ? s.AutoCleanRecycleBin
-            : s.Ticked(i))).ToList();
+    /// <summary>Spots auto-clean can use: everything found except admin-only ones (the scheduled run isn't elevated).</summary>
+    public static List<JunkItem> Candidates(AppSettings s) => Catalog.Discover(s).Where(i => !i.RequiresAdmin).ToList();
+
+    public static List<JunkItem> Plan(AppSettings s) => Candidates(s).Where(s.AutoCleans).ToList();
 
     public static int Run()
     {

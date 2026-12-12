@@ -175,6 +175,13 @@ static class SelfTest
             Check(v010.Ticked(new TempItem { Name = "Temp files" }) && !v010.Ticked(new FolderItem { Name = "Chrome cache", Folders = [] }) && v010.Ticked(new FolderItem { Name = "Spotify cache", Folders = [] }),
                 "settings: v0.1.0 ticks carry over, new spots use their default");
 
+            // Auto-clean picks (Customize) are separate from the Cleaner ticks
+            var picks = new AppSettings { CleanerChoices = Only("Temp files"), AutoCleanChoices = new() { ["Temp files"] = false, ["Recycle Bin"] = true } };
+            var pickPlan = AutoClean.Plan(picks);
+            Check(!pickPlan.Any(i => i.Id == "Temp files") && pickPlan.Any(i => i is RecycleBinItem), "auto-clean: Customize picks override the Cleaner ticks");
+            Check(pickPlan.Count(i => i is not RecycleBinItem) == found.Count(i => i.DefaultOn && !i.RequiresAdmin && i.Id != "Temp files" && i is not RecycleBinItem),
+                "auto-clean: spots not in your picks use their default");
+
             // What auto-clean would touch
             Dictionary<string, bool> Only(params string[] ids) => found.ToDictionary(i => i.Id, i => ids.Contains(i.Id));
             var plan = AutoClean.Plan(new AppSettings { CleanerChoices = Only("Temp files", "Recycle Bin"), AutoCleanRecycleBin = false });

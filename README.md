@@ -11,7 +11,7 @@ Run `publish\PcTuneUp.exe`.
 
 All-users startup apps and shortcuts need admin: hit **Run as admin** (top right).
 
-Each tab has a **Sort** button. The gear opens **Settings**: always run as admin, run on startup, auto sort, and **auto-clean** (Task Scheduler task running `PcTuneUp.exe --autoclean` daily/weekly/monthly, log in `%APPDATA%\PcTuneUp\autoclean.log`). Settings live in `%APPDATA%\PcTuneUp\settings.json`.
+Each tab has a **Sort** button. The gear opens **Settings**: always run as admin, run on startup, auto sort, your own junk folders, and **auto-clean** (Customize picks exactly which spots it deletes) (Task Scheduler task running `PcTuneUp.exe --autoclean` daily/weekly/monthly, log in `%APPDATA%\PcTuneUp\autoclean.log`). Settings live in `%APPDATA%\PcTuneUp\settings.json`.
 
 ## Safety rules
 - Only deletes inside the spots listed in `Targets.cs`.

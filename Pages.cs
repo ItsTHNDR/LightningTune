@@ -196,7 +196,6 @@ public sealed class CleanerPage : Page
     [
         ("Size", (a, b) => ((JunkItem)b.Tag!).LastSize.CompareTo(((JunkItem)a.Tag!).LastSize)),
         ("Name", ByTitle),
-        ("Ticked first", SelectedFirst),
     ];
 
     long SelectedTotal() => items.Where(i => i.Selected && i.LastBlocker == null && Allowed(i)).Sum(i => i.LastSize);
@@ -348,7 +347,6 @@ public sealed class StartupPage : Page
     [
         ("Enabled", SelectedFirst),
         ("Name", ByTitle),
-        ("Just you first", (a, b) => ((StartupEntry)a.Tag!).ForAllUsers.CompareTo(((StartupEntry)b.Tag!).ForAllUsers) is var c and not 0 ? c : ByTitle(a, b)),
     ];
 
     void OnToggled(Row row)
@@ -419,7 +417,7 @@ public sealed class UpdatesPage : Page
     protected override List<(string, Comparison<Row>)> SortOptions =>
     [
         ("Name", ByTitle),
-        ("Ticked first", SelectedFirst),
+        ("Publisher", (a, b) => string.Compare(((AppUpdate)a.Tag!).Id, ((AppUpdate)b.Tag!).Id, StringComparison.OrdinalIgnoreCase)),
     ];
 
     void UpdateHero()

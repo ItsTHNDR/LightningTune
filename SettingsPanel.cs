@@ -8,7 +8,7 @@ public sealed class SettingsPanel : PaintedControl
     sealed record SwitchItem(string Title, string Desc, Func<bool> Get, Func<bool, bool> Set, Func<bool>? IsEnabled = null) : Item;
     sealed record ChoiceItem(string Title, string[] Options, Func<string> Get, Func<string, bool> Set, Func<bool>? IsEnabled = null) : Item;
     sealed record InfoItem(Func<string> Text) : Item;
-    sealed record ActionItem(string Title, string Desc, string Button, Action Do) : Item;
+    sealed record ActionItem(string Title, Func<string> Desc, string Button, Action Do) : Item;
     sealed record FolderListItem : Item;
 
     readonly List<Item> items;
@@ -40,11 +40,11 @@ public sealed class SettingsPanel : PaintedControl
                 () => S.AutoSort, v => { S.AutoSort = v; S.Save(); if (v) onAutoSortChanged(); return true; }),
 
             new HeaderItem("CLEANER"),
-            new ActionItem("Your folders", "Extra junk folders to clean, like a render cache", "Add", () => AddFolder(onFoldersChanged)),
+            new ActionItem("Your folders", () => "Extra junk folders to clean, like a render cache", "Add", () => AddFolder(onFoldersChanged)),
             new FolderListItem(),
 
             new HeaderItem("AUTO-CLEAN"),
-            new SwitchItem("Auto-clean", "Cleans your ticked junk on a schedule",
+            new SwitchItem("Auto-clean", "Cleans the junk you pick on a schedule",
                 () => S.AutoClean, v =>
                 {
                     bool ok = v ? AutoCleanTask.Register(S.AutoCleanFrequency, S.AutoCleanTime) : AutoCleanTask.Remove();
@@ -55,8 +55,7 @@ public sealed class SettingsPanel : PaintedControl
                 v => Reschedule(v, S.AutoCleanTime), () => S.AutoClean),
             new ChoiceItem("Time", ["09:00", "12:00", "18:00", "21:00"], () => S.AutoCleanTime,
                 v => Reschedule(S.AutoCleanFrequency, v), () => S.AutoClean),
-            new SwitchItem("Include Recycle Bin", "Empties it too. No undo",
-                () => S.AutoCleanRecycleBin, v => { S.AutoCleanRecycleBin = v; S.Save(); return true; }, () => S.AutoClean),
+            new ActionItem("Customize", () => pickSummary, "Pick", OpenPicker),
             new InfoItem(ScheduleText),
             new InfoItem(() => S.LastAutoClean is { } t
                 ? $"Last run {t:MMM d, HH:mm}, freed {Report.Fmt(S.LastAutoCleanFreed)}"
@@ -65,6 +64,22 @@ public sealed class SettingsPanel : PaintedControl
     }
 
     bool Fail(string message) { error = message; return false; }
+
+    string pickSummary = "Pick which junk it deletes";
+
+    /// <summary>Counts what auto-clean will delete (re-checked when the drawer opens).</summary>
+    public void RefreshSummary()
+    {
+        var c = AutoClean.Candidates(S);
+        pickSummary = $"Deletes {c.Count(S.AutoCleans)} of {c.Count} junk spots";
+        Invalidate();
+    }
+
+    void OpenPicker()
+    {
+        using var dlg = new AutoCleanPicker();
+        if (dlg.ShowDialog(FindForm()) == DialogResult.OK) RefreshSummary();
+    }
 
     void AddFolder(Action changed)
     {
@@ -75,6 +90,7 @@ public sealed class SettingsPanel : PaintedControl
         if (S.CustomFolders.Contains(path, StringComparer.OrdinalIgnoreCase)) { Fail("That folder is already in the list"); return; }
         S.CustomFolders.Add(path);
         S.Save();
+        RefreshSummary();
         changed();
     }
 
@@ -83,6 +99,7 @@ public sealed class SettingsPanel : PaintedControl
         S.CustomFolders.RemoveAll(p => p.Equals(path, StringComparison.OrdinalIgnoreCase));
         S.CleanerChoices.Remove("custom:" + path);
         S.Save();
+        RefreshSummary();
         foldersChanged();
     }
 
@@ -220,7 +237,7 @@ public sealed class SettingsPanel : PaintedControl
                     hits.Add((btn, a, null));
                     Theme.Text(g, a.Button, Theme.Button, Color.White, btn, TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter);
                     Theme.Text(g, a.Title, Theme.Name, Theme.TextPrimary, new Rectangle(pad, y + this.S(9), w - bw - this.S(12), this.S(22)), TextFormatFlags.VerticalCenter);
-                    Theme.Text(g, a.Desc, Theme.Small, Theme.TextSecondary, new Rectangle(pad, y + this.S(31), w - bw - this.S(12), this.S(20)), TextFormatFlags.VerticalCenter);
+                    Theme.Text(g, a.Desc(), Theme.Small, Theme.TextSecondary, new Rectangle(pad, y + this.S(31), w - bw - this.S(12), this.S(20)), TextFormatFlags.VerticalCenter);
                     y += row.Height + this.S(2);
                     break;
                 }

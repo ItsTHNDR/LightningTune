@@ -113,6 +113,7 @@ public sealed class MainForm : Form
             // Reflect what's really set in Windows
             AppSettings.Current.RunOnStartup = AutoStart.IsSet();
             AppSettings.Current.AutoClean = AutoCleanTask.Exists();
+            settings.RefreshSummary();
             // Snapshot of the client area only (Form.DrawToBitmap would include the title bar)
             var bmp = new Bitmap(ClientSize.Width, ClientSize.Height);
             using (var g = Graphics.FromImage(bmp)) g.Clear(Theme.Window);
@@ -170,14 +171,15 @@ public sealed class MainForm : Form
     // --screenshot path [tab] (tab 4 = settings) / --screenshot-dialog path: save a preview image, then close
     async Task Snap(string path)
     {
-        if (shotTab == 4) { ToggleSettings(true); await Task.Delay(600); }
+        if (shotTab is 4 or 5) { ToggleSettings(true); await Task.Delay(600); }
         else tabs.Select(shotTab);
         await Task.Delay(300);
         Form target = this;
-        ConfirmDialog? dlg = null;
+        Form? dlg = null;
         if (shotDialog)
         {
-            dlg = new ConfirmDialog("Clean 5.2 GB?", "Deletes junk from 10 spots. Anything in use gets skipped.",
+            dlg = shotTab == 5 ? new AutoCleanPicker { StartPosition = FormStartPosition.Manual }
+                : new ConfirmDialog("Clean 5.2 GB?", "Deletes junk from 10 spots. Anything in use gets skipped.",
                 "The Recycle Bin gets emptied for good. No undo.") { StartPosition = FormStartPosition.Manual };
             dlg.Location = new Point(Left + (Width - dlg.Width) / 2, Top + (Height - dlg.Height) / 2);
             dlg.Show(this);
@@ -185,7 +187,7 @@ public sealed class MainForm : Form
         }
         target.TopMost = true;
         target.Activate();
-        await Task.Delay(900);
+        await Task.Delay(shotTab == 5 ? 4000 : 900);
         using var bmp = new Bitmap(target.Width, target.Height);
         try
         {
