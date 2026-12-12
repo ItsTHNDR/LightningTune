@@ -1,0 +1,113 @@
+using System.Diagnostics;
+using System.Text;
+
+namespace PcTuneUp;
+
+/// <summary>Checks the delete rules against a throwaway sandbox folder. Never touches real junk spots.</summary>
+static class SelfTest
+{
+    static string P(params string[] parts) => Path.Combine(parts);
+
+    static void Make(string dir, string name, DateTime time)
+    {
+        Directory.CreateDirectory(dir);
+        var path = Path.Combine(dir, name);
+        File.WriteAllBytes(path, new byte[1000]);
+        File.SetLastWriteTime(path, time);
+    }
+
+    static void AgeDirs(string root, DateTime time, string except)
+    {
+        foreach (var d in Directory.GetDirectories(root, "*", SearchOption.AllDirectories))
+            if (!d.EndsWith(except)) Directory.SetLastWriteTime(d, time);
+    }
+
+    public static (bool ok, string text) Run()
+    {
+        var sb = new StringBuilder();
+        bool ok = true;
+        void Check(bool cond, string what) { sb.AppendLine((cond ? "PASS  " : "FAIL  ") + what); ok &= cond; }
+
+        var root = P(Path.GetTempPath(), "PcTuneUp-selftest-" + Guid.NewGuid().ToString("N")[..8]);
+        var old = DateTime.Now.AddDays(-3);
+        try
+        {
+            // Temp rules
+            var temp = P(root, "temp");
+            Make(temp, "old.tmp", old);
+            Make(temp, "new.tmp", DateTime.Now);
+            Make(P(temp, "claude"), "scratch.txt", old);
+            Make(temp, "quit.blend", old);
+            Make(P(temp, "olddir", "sub"), "a.bin", old);
+            Make(P(temp, "mixed"), "old.txt", old);
+            Make(P(temp, "mixed"), "new.txt", DateTime.Now);
+            Make(P(temp, "blenddir"), "city_autosave.blend", old);
+            AgeDirs(temp, old, except: "mixed");
+
+            var t = new TempItem { Name = "temp", Root = temp, FixedCutoff = DateTime.Now.AddHours(-24) };
+            long measured = t.Measure();
+            Check(measured == 2000, $"temp size counts only old stuff (got {measured})");
+            var r = t.Clean();
+            Check(r.FreedBytes == 2000, $"temp clean freed 2000 bytes (got {r.FreedBytes})");
+            Check(!File.Exists(P(temp, "old.tmp")), "old temp file deleted");
+            Check(!Directory.Exists(P(temp, "olddir")), "old temp folder deleted");
+            Check(File.Exists(P(temp, "new.tmp")), "new temp file kept");
+            Check(File.Exists(P(temp, "claude", "scratch.txt")), "claude folder kept");
+            Check(File.Exists(P(temp, "quit.blend")), "Blender quit.blend kept");
+            Check(File.Exists(P(temp, "blenddir", "city_autosave.blend")), "folder holding a Blender autosave kept");
+            Check(File.Exists(P(temp, "mixed", "old.txt")), "folder with recent files kept whole");
+
+            // Links are removed, never followed
+            var victim = P(root, "victim");
+            Make(victim, "precious.txt", old);
+            var cache = P(root, "cache");
+            Make(cache, "junk.bin", old);
+            var link = P(cache, "link");
+            using (var p = Process.Start(new ProcessStartInfo("cmd.exe", $"/c mklink /J \"{link}\" \"{victim}\"")
+                   { CreateNoWindow = true, UseShellExecute = false, RedirectStandardOutput = true }))
+                p!.WaitForExit();
+            Check(Directory.Exists(link), "test junction created");
+            var f = new FolderItem { Name = "cache", Folders = [cache] };
+            Check(f.Measure() == 1000, "junction target not counted in size");
+            f.Clean();
+            Check(File.Exists(P(victim, "precious.txt")), "junction target untouched");
+            Check(!Directory.Exists(link), "junction itself removed");
+            Check(!File.Exists(P(cache, "junk.bin")) && Directory.Exists(cache), "cache emptied, cache folder kept");
+
+            // Wildcard profile folders
+            var ud = P(root, "User Data");
+            Make(P(ud, "Default", "Cache"), "a.bin", old);
+            Make(P(ud, "Profile 1", "Cache"), "b.bin", old);
+            Make(P(ud, "Profile 1"), "Bookmarks", old);
+            var g = new FolderItem { Name = "glob", Folders = [P(ud, "*", "Cache")] };
+            Check(g.Measure() == 2000, "wildcard finds the cache in every profile");
+            g.Clean();
+            Check(File.Exists(P(ud, "Profile 1", "Bookmarks")), "profile files outside the cache kept");
+            Check(!File.Exists(P(ud, "Default", "Cache", "a.bin")), "profile cache emptied");
+
+            // Skips when its app is open
+            var blk = P(root, "blocked");
+            Make(blk, "x.bin", old);
+            var br = new FolderItem { Name = "blocked", Folders = [blk], BlockedBy = ["explorer"] }.Clean();
+            Check(br.SkippedReason != null && File.Exists(P(blk, "x.bin")), "skipped while its app is open");
+
+            // File filter
+            var ex = P(root, "Explorer");
+            Make(ex, "thumbcache_256.db", old);
+            Make(ex, "iconcache_16.db", old);
+            new FolderItem { Name = "thumbs", Folders = [ex], Filter = "thumbcache_*.db" }.Clean();
+            Check(!File.Exists(P(ex, "thumbcache_256.db")) && File.Exists(P(ex, "iconcache_16.db")),
+                "filter deletes only matching files");
+
+            // Recycle Bin query (read only)
+            var rb = new RecycleBinItem { Name = "rb" };
+            long rbSize = rb.Measure();
+            Check(rb.LastHResult == 0, $"Recycle Bin size readable ({Report.Fmt(rbSize)})");
+        }
+        catch (Exception e) { Check(false, "exception: " + e); }
+        finally { try { Directory.Delete(root, true); } catch { } }
+
+        Check(!Directory.Exists(root), "sandbox removed");
+        return (ok, sb.ToString());
+    }
+}
