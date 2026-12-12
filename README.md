@@ -27,3 +27,8 @@ Each tab has a **Sort** button. The gear opens **Settings**: always run as admin
 - Scan only, no deleting: `PcTuneUp.exe --report out.txt`
 - List startup / shortcuts / updates, no changes: `PcTuneUp.exe --list out.txt`
 - Preview image of a tab: `PcTuneUp.exe --screenshot out.png 0` (0-3)
+
+## Share with others
+Portable build, nothing to install (.NET packed inside, ~55 MB):
+`dotnet publish -c Release -r win-x64 --self-contained true -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true -p:EnableCompressionInSingleFile=true -p:DebugType=none -o dist`
+Send `dist\PcTuneUp.exe`. Unsigned, so SmartScreen warns: More info, Run anyway.
