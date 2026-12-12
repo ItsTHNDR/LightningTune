@@ -21,6 +21,7 @@ public abstract class JunkItem
 
     public long LastSize { get; set; }
     public string? LastBlocker { get; set; }
+    public bool Selected { get; set; }
 
     public string? RunningBlocker()
     {

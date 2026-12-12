@@ -5,6 +5,7 @@ namespace PcTuneUp;
 public static class Report
 {
     public static string Fmt(long bytes) =>
+        bytes > 0 && bytes < 1L << 20 ? "< 1 MB" :
         bytes >= 1L << 30 ? $"{bytes / (double)(1L << 30):0.0} GB" : $"{bytes / (double)(1L << 20):0} MB";
 
     public static Dictionary<string, long> FreeSpace()

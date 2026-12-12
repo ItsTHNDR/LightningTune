@@ -25,7 +25,7 @@ static class Program
         }
 
         ApplicationConfiguration.Initialize();
-        Application.Run(new MainForm(Arg("--screenshot")));
+        Application.Run(new MainForm(Arg("--screenshot") ?? Arg("--screenshot-dialog"), Arg("--screenshot-dialog") != null));
         return 0;
     }
 }
