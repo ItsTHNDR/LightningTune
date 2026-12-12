@@ -16,6 +16,23 @@ static class Program
             return 0;
         }
 
+        // PcTuneUp.exe --list out.txt : read-only dump of startup apps, broken shortcuts, updates
+        if (Arg("--list") is { } listPath)
+        {
+            var sb = new System.Text.StringBuilder();
+            sb.AppendLine("== Startup ==");
+            foreach (var e in StartupManager.List())
+                sb.AppendLine($"{(e.Enabled ? "ON " : "off")} | {e.Name} | {(e.ForAllUsers ? "all users" : "you")} | {StartupManager.ProgramPath(e.Command)}");
+            sb.AppendLine("== Broken shortcuts ==");
+            foreach (var s in Shortcuts.Find()) sb.AppendLine($"{s.Where} | {s.Path} -> {s.Target}");
+            sb.AppendLine("== Updates ==");
+            var (ups, err) = Winget.ListUpdates();
+            if (err != null) sb.AppendLine(err);
+            foreach (var u in ups) sb.AppendLine($"{u.Name} | {u.Id} | {u.Current} -> {u.Available}");
+            File.WriteAllText(listPath, sb.ToString());
+            return 0;
+        }
+
         // PcTuneUp.exe --selftest out.txt : checks the safety rules on a throwaway sandbox
         if (Arg("--selftest") is { } testPath)
         {
@@ -25,7 +42,8 @@ static class Program
         }
 
         ApplicationConfiguration.Initialize();
-        Application.Run(new MainForm(Arg("--screenshot") ?? Arg("--screenshot-dialog"), Arg("--screenshot-dialog") != null));
+        int tab = args.Length >= 3 && int.TryParse(args[2], out var t) ? t : 0;
+        Application.Run(new MainForm(Arg("--screenshot") ?? Arg("--screenshot-dialog"), tab, Arg("--screenshot-dialog") != null));
         return 0;
     }
 }

@@ -99,6 +99,40 @@ static class SelfTest
             Check(!File.Exists(P(ex, "thumbcache_256.db")) && File.Exists(P(ex, "iconcache_16.db")),
                 "filter deletes only matching files");
 
+            // Startup on/off flag (sandbox registry key, never the real one)
+            const string testKey = @"Software\PcTuneUpSelfTest\StartupApproved";
+            var hkcu = Microsoft.Win32.Registry.CurrentUser;
+            Check(StartupManager.IsEnabled(hkcu, testKey, "Run", "TestApp"), "startup: no flag means on");
+            Check(StartupManager.SetEnabled(hkcu, testKey, "Run", "TestApp", false) &&
+                  !StartupManager.IsEnabled(hkcu, testKey, "Run", "TestApp"), "startup: turning off sticks");
+            Check(StartupManager.SetEnabled(hkcu, testKey, "Run", "TestApp", true) &&
+                  StartupManager.IsEnabled(hkcu, testKey, "Run", "TestApp"), "startup: turning back on sticks");
+            hkcu.DeleteSubKeyTree(@"Software\PcTuneUpSelfTest", false);
+            Check(hkcu.OpenSubKey(@"Software\PcTuneUpSelfTest") == null, "startup: sandbox key removed");
+            Check(StartupManager.ProgramPath("\"C:\\A B\\app.exe\" --min") == @"C:\A B\app.exe", "startup: quoted path parsed");
+            Check(StartupManager.ProgramPath(@"C:\Tools\x.exe -silent") == @"C:\Tools\x.exe", "startup: unquoted path parsed");
+
+            // winget table parsing
+            static string R(string a, string b, string c, string d, string e) => a.PadRight(21) + b.PadRight(21) + c.PadRight(10) + d.PadRight(10) + e;
+            var sample = "   - \r   \\ \r" + R("Name", "Id", "Version", "Available", "Source") + "\n" + new string('-', 70) + "\n" +
+                         R("Git", "Git.Git", "2.56.0.4", "2.56.1.2", "winget") + "\n" +
+                         R("Ubisoft Connect", "Ubisoft.Connect", "< 175.4.0", "175.4.0.1", "winget") + "\n" +
+                         "2 upgrades available.\n";
+            var parsed = Winget.Parse(sample);
+            Check(parsed.Count == 2 && parsed[0].Id == "Git.Git" && parsed[0].Current == "2.56.0.4" && parsed[0].Available == "2.56.1.2"
+                  && parsed[1].Name == "Ubisoft Connect" && parsed[1].Current == "< 175.4.0",
+                "winget: parses columns, skips spinner and footer");
+
+            // Broken shortcut detection
+            var sc = P(root, "shortcuts");
+            Directory.CreateDirectory(sc);
+            Make(root, "real.txt", old);
+            dynamic shell = Activator.CreateInstance(Type.GetTypeFromProgID("WScript.Shell")!)!;
+            dynamic good = shell.CreateShortcut(P(sc, "good.lnk")); good.TargetPath = P(root, "real.txt"); good.Save();
+            dynamic bad = shell.CreateShortcut(P(sc, "bad.lnk")); bad.TargetPath = P(root, "gone", "missing.exe"); bad.Save();
+            var broken = Shortcuts.Find([(sc, "Test", false, false)]);
+            Check(broken.Count == 1 && broken[0].Path.EndsWith("bad.lnk"), "shortcuts: only the dead one is flagged");
+
             // Recycle Bin query (read only)
             var rb = new RecycleBinItem { Name = "rb" };
             long rbSize = rb.Measure();

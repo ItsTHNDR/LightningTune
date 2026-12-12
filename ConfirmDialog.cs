@@ -8,9 +8,10 @@ public sealed class ConfirmDialog : Form
     readonly FlatButton ok = new() { Text = "Clean", Primary = true };
     readonly FlatButton cancel = new() { Text = "Cancel" };
 
-    public ConfirmDialog(string title, string body, string? warning)
+    public ConfirmDialog(string title, string body, string? warning, string okText = "Clean")
     {
         this.title = title; this.body = body; this.warning = warning;
+        ok.Text = okText;
         Text = "PC TuneUp";
         FormBorderStyle = FormBorderStyle.FixedSingle;
         MaximizeBox = MinimizeBox = false;

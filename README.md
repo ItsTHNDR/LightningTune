@@ -3,7 +3,13 @@
 Personal junk cleaner. Scans a fixed list of junk spots, shows sizes, deletes only what you tick after you confirm.
 
 ## Use
-Run `publish\PcTuneUp.exe`. Scan runs on open. Tick items, hit **Clean selected**.
+Run `publish\PcTuneUp.exe`.
+- **Cleaner**: scan runs on open. Tick items (or Select all), hit **Clean selected**.
+- **Startup**: flip switches to turn startup apps on/off. Same flag Task Manager uses, nothing deleted.
+- **Updates**: outdated apps from winget. Tick, hit **Update selected**.
+- **Shortcuts**: dead desktop/Start menu shortcuts. Removed ones go to the Recycle Bin.
+
+All-users startup apps and shortcuts need the app run as admin to change.
 
 ## Safety rules
 - Only deletes inside the spots listed in `Targets.cs`.
@@ -17,3 +23,5 @@ Run `publish\PcTuneUp.exe`. Scan runs on open. Tick items, hit **Clean selected*
 - Publish: `dotnet publish -c Release -r win-x64 --self-contained false -p:PublishSingleFile=true -o publish`
 - Safety tests (sandbox only): `PcTuneUp.exe --selftest out.txt`
 - Scan only, no deleting: `PcTuneUp.exe --report out.txt`
+- List startup / shortcuts / updates, no changes: `PcTuneUp.exe --list out.txt`
+- Preview image of a tab: `PcTuneUp.exe --screenshot out.png 0` (0-3)
