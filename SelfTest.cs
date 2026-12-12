@@ -133,6 +133,34 @@ static class SelfTest
             var broken = Shortcuts.Find([(sc, "Test", false, false)]);
             Check(broken.Count == 1 && broken[0].Path.EndsWith("bad.lnk"), "shortcuts: only the dead one is flagged");
 
+            // Settings save/load
+            var settingsPath = P(root, "settings.json");
+            new AppSettings { AutoSort = false, AutoCleanFrequency = "Monthly", CleanerTicks = ["Temp files"], Sorts = { ["Startup"] = "Name" } }.Save(settingsPath);
+            var loaded = AppSettings.Load(settingsPath);
+            Check(!loaded.AutoSort && loaded.AutoCleanFrequency == "Monthly" && loaded.CleanerTicks!.SequenceEqual(["Temp files"]) && loaded.Sorts["Startup"] == "Name",
+                "settings: save and load round trip");
+
+            // What auto-clean would touch
+            var plan = AutoClean.Plan(new AppSettings { CleanerTicks = ["Temp files", "Recycle Bin"], AutoCleanRecycleBin = false });
+            Check(plan.Count == 1 && plan[0].Name == "Temp files", "auto-clean: only ticked items, Recycle Bin skipped unless allowed");
+            var plan2 = AutoClean.Plan(new AppSettings { CleanerTicks = ["Temp files"], AutoCleanRecycleBin = true });
+            Check(plan2.Any(i => i is RecycleBinItem) && plan2.Count == 2, "auto-clean: Recycle Bin included when allowed");
+            var plan3 = AutoClean.Plan(new AppSettings());
+            Check(plan3.Count == Targets.All().Count(i => i.DefaultOn), "auto-clean: no saved ticks means the default safe set");
+
+            // Run on startup (sandbox key)
+            const string runTest = @"Software\PcTuneUpSelfTest\Run";
+            Check(AutoStart.Set(true, runTest) && AutoStart.IsSet(runTest), "run on startup: entry added");
+            Check(AutoStart.Set(false, runTest) && !AutoStart.IsSet(runTest), "run on startup: entry removed");
+            hkcu.DeleteSubKeyTree(@"Software\PcTuneUpSelfTest", false);
+
+            // Scheduled task XML is accepted by Windows (throwaway task running a no-op, removed right after)
+            const string testTask = "PcTuneUp SelfTest";
+            foreach (var freq in new[] { "Daily", "Weekly", "Monthly" })
+                Check(AutoCleanTask.Register(freq, "21:00", testTask, @"C:\Windows\System32\cmd.exe", "/c exit") && AutoCleanTask.Exists(testTask),
+                    $"auto-clean: {freq} task accepted by Task Scheduler");
+            Check(AutoCleanTask.Remove(testTask) && !AutoCleanTask.Exists(testTask), "auto-clean: test task removed");
+
             // Recycle Bin query (read only)
             var rb = new RecycleBinItem { Name = "rb" };
             long rbSize = rb.Measure();

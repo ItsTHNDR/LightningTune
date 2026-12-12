@@ -22,7 +22,64 @@ public abstract class Page : PaintedControl
     };
     protected readonly List<FlatButton> Buttons = [];   // right-aligned, last one is rightmost
     protected FlatButton? SelectAllBtn;
+    protected FlatButton? SortBtn;
     protected Control? TopStrip;
+
+    /// <summary>Sort choices for this tab; the first one is the default.</summary>
+    protected virtual List<(string Name, Comparison<Row> Compare)> SortOptions => [];
+
+    string SortName
+    {
+        get
+        {
+            var opts = SortOptions;
+            return AppSettings.Current.Sorts.TryGetValue(Title, out var s) && opts.Any(o => o.Name == s) ? s : opts[0].Name;
+        }
+    }
+
+    protected void AddSort()
+    {
+        SortBtn = new FlatButton { Glyph = Theme.GlyphSort };
+        SortBtn.Text = "Sort: " + SortOptions.MaxBy(o => o.Name.Length).Name;
+        SortBtn.Size = SortBtn.Measure();          // sized for the longest choice so it never jumps
+        SortBtn.Text = "Sort: " + SortName;
+        SortBtn.Click += (_, _) =>
+        {
+            var menu = new ContextMenuStrip { Renderer = new DarkMenuRenderer(), Font = Theme.Body, ShowCheckMargin = true, ShowImageMargin = false };
+            foreach (var (name, _) in SortOptions)
+            {
+                var item = new ToolStripMenuItem(name) { Checked = name == SortName, Padding = new Padding(0, 4, 0, 4) };
+                item.Click += (_, _) =>
+                {
+                    AppSettings.Current.Sorts[Title] = name;
+                    AppSettings.Current.Save();
+                    SortBtn.Text = "Sort: " + name;
+                    SortBtn.Invalidate();
+                    ApplySort();
+                };
+                menu.Items.Add(item);
+            }
+            menu.Closed += (_, _) => BeginInvoke(menu.Dispose);
+            menu.Show(SortBtn, new Point(0, SortBtn.Height + this.S(4)));
+        };
+        Controls.Add(SortBtn);
+    }
+
+    protected void ApplySort()
+    {
+        if (SortOptions.Count == 0) return;
+        var cmp = SortOptions.First(o => o.Name == SortName).Compare;
+        List.Rows = List.Rows.OrderBy(r => r, Comparer<Row>.Create(cmp)).ToList();
+        List.Invalidate();
+    }
+
+    public void Resort() => ApplySort();
+
+    /// <summary>Called after a refresh: re-sorts if Auto sort is on in Settings.</summary>
+    protected void AutoSort() { if (AppSettings.Current.AutoSort) ApplySort(); }
+
+    protected static int ByTitle(Row a, Row b) => string.Compare(a.Title, b.Title, StringComparison.OrdinalIgnoreCase);
+    protected static Comparison<Row> SelectedFirst => (a, b) => b.Selected.CompareTo(a.Selected) is var c and not 0 ? c : ByTitle(a, b);
 
     protected Page()
     {
@@ -105,8 +162,9 @@ public abstract class Page : PaintedControl
             x -= this.S(10);
         }
         int left = 0;
-        if (SelectAllBtn != null) { SelectAllBtn.Location = new Point(0, by); left = SelectAllBtn.Right + this.S(14); }
-        else left = this.S(4);
+        if (SelectAllBtn != null) { SelectAllBtn.Location = new Point(left, by); left = SelectAllBtn.Right + this.S(10); }
+        if (SortBtn != null) { SortBtn.Location = new Point(left, by); left = SortBtn.Right + this.S(10); }
+        left += this.S(4);
         Status.Bounds = new Rectangle(left, by, Math.Max(0, x - left), bh);
         List.Bounds = new Rectangle(0, top, w, Math.Max(0, by - gap - top));
     }
@@ -126,23 +184,37 @@ public sealed class CleanerPage : Page
         List.ShowBars = true;
         foreach (var it in items)
         {
-            it.Selected = it.DefaultOn;
+            it.Selected = AppSettings.Current.CleanerTicks?.Contains(it.Name) ?? it.DefaultOn;
             var r = new Row { Tag = it, Title = it.Name, Sub = it.Note, Selected = it.Selected, Pending = true };
             rows[it] = r;
             List.Rows.Add(r);
         }
         AddSelectAll();
+        AddSort();
         AddButton("Copy report", false, () => { Clipboard.SetText(Report.Build(items, null)); Status.Text = "Report copied to clipboard"; return Task.CompletedTask; });
         AddButton("Rescan", false, RefreshAsync);
         AddButton("Clean selected", true, CleanAsync);
         Subtitle = $"{items.Count} junk spots";
     }
 
+    protected override List<(string, Comparison<Row>)> SortOptions =>
+    [
+        ("Size", (a, b) => ((JunkItem)b.Tag!).LastSize.CompareTo(((JunkItem)a.Tag!).LastSize)),
+        ("Name", ByTitle),
+        ("Ticked first", SelectedFirst),
+    ];
+
     long SelectedTotal() => items.Where(i => i.Selected && i.LastBlocker == null).Sum(i => i.LastSize);
 
     protected override void OnSelectionChanged()
     {
         foreach (var (it, r) in rows) it.Selected = r.Selected;
+        var ticks = items.Where(i => i.Selected).Select(i => i.Name).ToList();
+        if (AppSettings.Current.CleanerTicks == null || !ticks.SequenceEqual(AppSettings.Current.CleanerTicks))
+        {
+            AppSettings.Current.CleanerTicks = ticks;
+            AppSettings.Current.Save();
+        }
         UpdateHero();
         base.OnSelectionChanged();
     }
@@ -189,7 +261,8 @@ public sealed class CleanerPage : Page
             List.Invalidate();
         }
         Subtitle = $"{items.Count} junk spots, scanned {DateTime.Now:HH:mm}";
-        Status.Text = "Click a row to tick or untick it";
+        Status.Text = "";
+        AutoSort();
         SetBusy(false);
         UpdateHero();
         RaiseChanged();
@@ -238,9 +311,17 @@ public sealed class StartupPage : Page
         List.Mode = RowMode.Switch;
         List.EmptyText = "Loading startup apps...";
         List.Toggled += OnToggled;
+        AddSort();
         AddButton("Refresh", false, RefreshAsync);
         Subtitle = "Apps that open when Windows starts";
     }
+
+    protected override List<(string, Comparison<Row>)> SortOptions =>
+    [
+        ("Enabled", SelectedFirst),
+        ("Name", ByTitle),
+        ("Just you first", (a, b) => ((StartupEntry)a.Tag!).ForAllUsers.CompareTo(((StartupEntry)b.Tag!).ForAllUsers) is var c and not 0 ? c : ByTitle(a, b)),
+    ];
 
     void OnToggled(Row row)
     {
@@ -285,7 +366,8 @@ public sealed class StartupPage : Page
         }).ToList();
         List.EmptyText = "No startup apps found";
         UpdateHero();
-        Status.Text = "Flip a switch to turn an app on or off. Nothing gets deleted.";
+        Status.Text = "";
+        AutoSort();
         SetBusy(false);
     }
 }
@@ -298,12 +380,19 @@ public sealed class UpdatesPage : Page
     {
         List.EmptyText = "Checking for updates...";
         AddSelectAll();
+        AddSort();
         AddButton("Check again", false, RefreshAsync);
         AddButton("Update selected", true, UpdateAsync);
         Subtitle = "Outdated apps, updated through winget";
         HeroValue = "...";
         HeroLabel = "checking for updates";
     }
+
+    protected override List<(string, Comparison<Row>)> SortOptions =>
+    [
+        ("Name", ByTitle),
+        ("Ticked first", SelectedFirst),
+    ];
 
     void UpdateHero()
     {
@@ -331,7 +420,8 @@ public sealed class UpdatesPage : Page
         }).ToList();
         List.EmptyText = error ?? "Everything is up to date";
         List.ScrollToTop();
-        Status.Text = error ?? "Tick the apps you want to update";
+        Status.Text = error ?? "";
+        AutoSort();
         SetBusy(false);
         UpdateHero();
         RaiseChanged();
@@ -379,10 +469,17 @@ public sealed class ShortcutsPage : Page
     {
         List.EmptyText = "Looking for broken shortcuts...";
         AddSelectAll();
+        AddSort();
         AddButton("Rescan", false, RefreshAsync);
         AddButton("Remove selected", true, RemoveAsync);
         Subtitle = "Shortcuts pointing to stuff that's gone";
     }
+
+    protected override List<(string, Comparison<Row>)> SortOptions =>
+    [
+        ("Location", (a, b) => string.Compare(a.Right, b.Right, StringComparison.OrdinalIgnoreCase) is var c and not 0 ? c : ByTitle(a, b)),
+        ("Name", ByTitle),
+    ];
 
     void UpdateHero()
     {
@@ -407,8 +504,9 @@ public sealed class ShortcutsPage : Page
             };
         }).ToList();
         List.EmptyText = "No broken shortcuts. Nice.";
-        Status.Text = List.Rows.Count > 0 ? "Removed shortcuts go to the Recycle Bin" : "All good";
+        Status.Text = "";
         UpdateHero();
+        AutoSort();
         SetBusy(false);
         RaiseChanged();
     }

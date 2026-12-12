@@ -25,6 +25,8 @@ public abstract class PaintedControl : Control
 public sealed class FlatButton : PaintedControl
 {
     public bool Primary { get; init; }
+    /// <summary>Optional icon (Segoe Fluent/MDL2 glyph) drawn before the text, or alone if Text is empty.</summary>
+    public string? Glyph { get; set; }
     bool hover, down;
 
     public FlatButton()
@@ -33,7 +35,13 @@ public sealed class FlatButton : PaintedControl
         Font = Theme.Button;
     }
 
-    public Size Measure() => new(TextRenderer.MeasureText(Text, Font).Width + this.S(40), this.S(40));
+    public Size Measure()
+    {
+        if (string.IsNullOrEmpty(Text)) return new(this.S(40), this.S(40));
+        int w = TextRenderer.MeasureText(Text, Font).Width + this.S(40);
+        if (Glyph != null) w += this.S(24);
+        return new(w, this.S(40));
+    }
 
     protected override void OnMouseEnter(EventArgs e) { hover = true; Invalidate(); base.OnMouseEnter(e); }
     protected override void OnMouseLeave(EventArgs e) { hover = down = false; Invalidate(); base.OnMouseLeave(e); }
@@ -56,7 +64,55 @@ public sealed class FlatButton : PaintedControl
             fg = Enabled ? Theme.TextPrimary : Theme.TextMuted;
         }
         Theme.FillRound(g, bg, new RectangleF(0, 0, Width - 1, Height - 1), this.S(9));
-        Theme.Text(g, Text, Font, fg, ClientRectangle, TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter);
+        if (Glyph == null) { Theme.Text(g, Text, Font, fg, ClientRectangle, TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter); return; }
+        if (string.IsNullOrEmpty(Text)) { Theme.Glyph(g, Glyph, fg, ClientRectangle); return; }
+        int textW = TextRenderer.MeasureText(Text, Font).Width;
+        int total = this.S(26) + textW;
+        int x = (Width - total) / 2;
+        Theme.Glyph(g, Glyph, fg, new Rectangle(x, 0, this.S(20), Height));
+        Theme.Text(g, Text, Font, fg, new Rectangle(x + this.S(26), 0, textW + this.S(4), Height), TextFormatFlags.VerticalCenter);
+    }
+}
+
+/// <summary>Dark style for right-click/drop-down menus.</summary>
+public sealed class DarkMenuRenderer : ToolStripProfessionalRenderer
+{
+    public DarkMenuRenderer() : base(new DarkColors()) { RoundedEdges = false; }
+
+    protected override void OnRenderItemText(ToolStripItemTextRenderEventArgs e)
+    {
+        e.TextColor = e.Item.Enabled ? Theme.TextPrimary : Theme.TextMuted;
+        base.OnRenderItemText(e);
+    }
+
+    protected override void OnRenderItemCheck(ToolStripItemImageRenderEventArgs e)
+    {
+        var g = e.Graphics;
+        g.SmoothingMode = System.Drawing.Drawing2D.SmoothingMode.AntiAlias;
+        var r = e.ImageRectangle;
+        using var pen = new Pen(Theme.Accent, 2f) { StartCap = System.Drawing.Drawing2D.LineCap.Round, EndCap = System.Drawing.Drawing2D.LineCap.Round };
+        g.DrawLines(pen, [
+            new PointF(r.X + r.Width * 0.2f, r.Y + r.Height * 0.52f),
+            new PointF(r.X + r.Width * 0.42f, r.Y + r.Height * 0.72f),
+            new PointF(r.X + r.Width * 0.8f, r.Y + r.Height * 0.3f)]);
+    }
+
+    sealed class DarkColors : ProfessionalColorTable
+    {
+        public override Color ToolStripDropDownBackground => Theme.Card;
+        public override Color ImageMarginGradientBegin => Theme.Card;
+        public override Color ImageMarginGradientMiddle => Theme.Card;
+        public override Color ImageMarginGradientEnd => Theme.Card;
+        public override Color MenuBorder => Theme.Divider;
+        public override Color MenuItemBorder => Theme.CardHover;
+        public override Color MenuItemSelected => Theme.CardHover;
+        public override Color MenuItemSelectedGradientBegin => Theme.CardHover;
+        public override Color MenuItemSelectedGradientEnd => Theme.CardHover;
+        public override Color SeparatorDark => Theme.Divider;
+        public override Color SeparatorLight => Theme.Divider;
+        public override Color CheckBackground => Theme.Card;
+        public override Color CheckSelectedBackground => Theme.CardHover;
+        public override Color CheckPressedBackground => Theme.CardHover;
     }
 }
 

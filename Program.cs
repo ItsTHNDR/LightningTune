@@ -41,9 +41,19 @@ static class Program
             return ok ? 0 : 1;
         }
 
+        // Scheduled task entry point: cleans the ticked junk quietly, logs to %APPDATA%\PcTuneUp\autoclean.log
+        if (args.Length >= 1 && args[0] == "--autoclean") return AutoClean.Run();
+
+        bool atStartup = args.Length >= 1 && args[0] == "--startup";
+        string? shot = Arg("--screenshot") ?? Arg("--screenshot-dialog");
+
+        // "Always run as admin": relaunch elevated. Skipped at Windows startup so you don't get a prompt every login.
+        if (AppSettings.Current.AlwaysAdmin && !Util.IsAdmin && !atStartup && shot == null && Util.RelaunchAsAdmin())
+            return 0;
+
         ApplicationConfiguration.Initialize();
         int tab = args.Length >= 3 && int.TryParse(args[2], out var t) ? t : 0;
-        Application.Run(new MainForm(Arg("--screenshot") ?? Arg("--screenshot-dialog"), tab, Arg("--screenshot-dialog") != null));
+        Application.Run(new MainForm(shot, tab, Arg("--screenshot-dialog") != null, atStartup));
         return 0;
     }
 }

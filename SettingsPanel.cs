@@ -1,0 +1,210 @@
+namespace PcTuneUp;
+
+/// <summary>Right-side settings drawer. Every change saves right away.</summary>
+public sealed class SettingsPanel : PaintedControl
+{
+    abstract record Item;
+    sealed record HeaderItem(string Text) : Item;
+    sealed record SwitchItem(string Title, string Desc, Func<bool> Get, Func<bool, bool> Set, Func<bool>? IsEnabled = null) : Item;
+    sealed record ChoiceItem(string Title, string[] Options, Func<string> Get, Func<string, bool> Set, Func<bool>? IsEnabled = null) : Item;
+    sealed record InfoItem(Func<string> Text) : Item;
+
+    readonly List<Item> items;
+    readonly List<(Rectangle Rect, Item? Item, string? Option)> hits = [];
+    public event Action? CloseRequested;
+    string? error;
+    int hoverHit = -1;
+
+    static AppSettings S => AppSettings.Current;
+
+    public SettingsPanel(Action onAutoSortChanged)
+    {
+        items =
+        [
+            new HeaderItem("GENERAL"),
+            new SwitchItem("Always run as admin", "Asks for admin each time you open the app",
+                () => S.AlwaysAdmin, v => { S.AlwaysAdmin = v; S.Save(); return true; }),
+            new SwitchItem("Run on startup", "Opens PC TuneUp minimized when Windows starts",
+                () => S.RunOnStartup, v =>
+                {
+                    if (!AutoStart.Set(v)) return Fail("Couldn't change the startup entry");
+                    S.RunOnStartup = v; S.Save(); return true;
+                }),
+            new SwitchItem("Auto sort", "Keeps every list in its chosen sort order",
+                () => S.AutoSort, v => { S.AutoSort = v; S.Save(); if (v) onAutoSortChanged(); return true; }),
+
+            new HeaderItem("AUTO-CLEAN"),
+            new SwitchItem("Auto-clean", "Cleans your ticked junk on a schedule",
+                () => S.AutoClean, v =>
+                {
+                    bool ok = v ? AutoCleanTask.Register(S.AutoCleanFrequency, S.AutoCleanTime) : AutoCleanTask.Remove();
+                    if (!ok) return Fail("Windows Task Scheduler said no");
+                    S.AutoClean = v; S.Save(); return true;
+                }),
+            new ChoiceItem("How often", ["Daily", "Weekly", "Monthly"], () => S.AutoCleanFrequency,
+                v => Reschedule(v, S.AutoCleanTime), () => S.AutoClean),
+            new ChoiceItem("Time", ["09:00", "12:00", "18:00", "21:00"], () => S.AutoCleanTime,
+                v => Reschedule(S.AutoCleanFrequency, v), () => S.AutoClean),
+            new SwitchItem("Include Recycle Bin", "Empties it too. No undo",
+                () => S.AutoCleanRecycleBin, v => { S.AutoCleanRecycleBin = v; S.Save(); return true; }, () => S.AutoClean),
+            new InfoItem(ScheduleText),
+            new InfoItem(() => S.LastAutoClean is { } t
+                ? $"Last run {t:MMM d, HH:mm}, freed {Report.Fmt(S.LastAutoCleanFreed)}"
+                : "Hasn't run yet"),
+        ];
+    }
+
+    bool Fail(string message) { error = message; return false; }
+
+    static bool Reschedule(string freq, string time)
+    {
+        if (S.AutoClean && !AutoCleanTask.Register(freq, time)) return false;
+        S.AutoCleanFrequency = freq;
+        S.AutoCleanTime = time;
+        S.Save();
+        return true;
+    }
+
+    static string ScheduleText()
+    {
+        if (!S.AutoClean) return "Auto-clean is off";
+        string when = S.AutoCleanFrequency switch
+        {
+            "Daily" => "every day",
+            "Monthly" => "on the 1st of every month",
+            _ => "every Sunday",
+        };
+        return $"Runs {when} at {S.AutoCleanTime}. If the PC is off, it runs next time it's on.";
+    }
+
+    protected override void OnMouseMove(MouseEventArgs e)
+    {
+        int i = hits.FindIndex(h => h.Rect.Contains(e.Location) && CanUse(h.Item));
+        if (i != hoverHit) { hoverHit = i; Cursor = i >= 0 ? Cursors.Hand : Cursors.Default; Invalidate(); }
+    }
+
+    protected override void OnMouseLeave(EventArgs e) { hoverHit = -1; Invalidate(); }
+
+    static bool CanUse(Item? item) => item switch
+    {
+        SwitchItem s => s.IsEnabled?.Invoke() ?? true,
+        ChoiceItem c => c.IsEnabled?.Invoke() ?? true,
+        _ => true,
+    };
+
+    protected override void OnMouseClick(MouseEventArgs e)
+    {
+        var hit = hits.FirstOrDefault(h => h.Rect.Contains(e.Location));
+        if (hit.Rect.IsEmpty) return;
+        if (hit.Item == null) { CloseRequested?.Invoke(); return; }
+        if (!CanUse(hit.Item)) return;
+        error = null;
+        UseWaitCursor = true;
+        if (hit.Item is SwitchItem s) s.Set(!s.Get());
+        else if (hit.Item is ChoiceItem c && hit.Option != null && hit.Option != c.Get() && !c.Set(hit.Option))
+            error ??= "Couldn't update the schedule";
+        UseWaitCursor = false;
+        Invalidate();
+    }
+
+    protected override void OnPaint(PaintEventArgs e)
+    {
+        var g = Prep(e);
+        g.Clear(Theme.Hex("#1A1A1A"));
+        using (var pen = new Pen(Theme.Divider)) g.DrawLine(pen, 0, 0, 0, Height);
+        hits.Clear();
+
+        int pad = this.S(26), w = Width - pad * 2, y = this.S(24);
+        Theme.Text(g, "Settings", Theme.Title, Theme.TextPrimary, new Rectangle(pad, y, w, this.S(36)), TextFormatFlags.VerticalCenter);
+        var close = new Rectangle(Width - pad - this.S(34), y + this.S(1), this.S(34), this.S(34));
+        if (hoverHit == 0) Theme.FillRound(g, Theme.CardHover, close, this.S(8));
+        Theme.Glyph(g, Theme.GlyphClose, Theme.TextSecondary, close);
+        hits.Add((close, null, null));
+        y += this.S(56);
+
+        foreach (var item in items)
+        {
+            switch (item)
+            {
+                case HeaderItem h:
+                    y += this.S(12);
+                    Theme.Text(g, h.Text, Theme.Section, Theme.TextMuted, new Rectangle(pad, y, w, this.S(20)), TextFormatFlags.VerticalCenter);
+                    y += this.S(26);
+                    break;
+
+                case SwitchItem s:
+                {
+                    bool en = CanUse(s), on = s.Get();
+                    var row = new Rectangle(pad - this.S(10), y, w + this.S(20), this.S(62));
+                    if (hits.Count == hoverHit && en) Theme.FillRound(g, Theme.CardHover, row, this.S(10));
+                    hits.Add((row, s, null));
+                    int sw = this.S(44), sh = this.S(24);
+                    Theme.Text(g, s.Title, Theme.Name, en ? Theme.TextPrimary : Theme.TextMuted, new Rectangle(pad, y + this.S(9), w - sw - this.S(12), this.S(22)), TextFormatFlags.VerticalCenter);
+                    Theme.Text(g, s.Desc, Theme.Small, en ? Theme.TextSecondary : Theme.TextMuted, new Rectangle(pad, y + this.S(31), w - sw - this.S(12), this.S(20)), TextFormatFlags.VerticalCenter);
+                    var track = new RectangleF(pad + w - sw, y + (row.Height - sh) / 2f, sw, sh);
+                    Theme.FillRound(g, !en ? Theme.Hex("#2E2E2E") : on ? Theme.Accent : Theme.Hex("#4A4A4A"), track, sh / 2f);
+                    float k = sh - this.S(6);
+                    using (var b = new SolidBrush(en ? Color.White : Theme.Hex("#777777")))
+                        g.FillEllipse(b, on ? track.Right - this.S(3) - k : track.X + this.S(3), track.Y + this.S(3), k, k);
+                    y += row.Height + this.S(2);
+                    break;
+                }
+
+                case ChoiceItem c:
+                {
+                    bool en = CanUse(c);
+                    Theme.Text(g, c.Title, Theme.Name, en ? Theme.TextPrimary : Theme.TextMuted, new Rectangle(pad, y + this.S(6), w, this.S(22)), TextFormatFlags.VerticalCenter);
+                    var seg = new RectangleF(pad, y + this.S(32), w, this.S(36));
+                    Theme.FillRound(g, Theme.Hex("#242424"), seg, this.S(9));
+                    float ow = (seg.Width - this.S(6)) / c.Options.Length;
+                    for (int i = 0; i < c.Options.Length; i++)
+                    {
+                        var opt = c.Options[i];
+                        var r = new RectangleF(seg.X + this.S(3) + i * ow, seg.Y + this.S(3), ow, seg.Height - this.S(6));
+                        bool sel = opt == c.Get();
+                        if (sel) Theme.FillRound(g, en ? Theme.AccentButton : Theme.Hex("#333333"), r, this.S(7));
+                        else if (hits.Count == hoverHit && en) Theme.FillRound(g, Theme.Hex("#2E2E2E"), r, this.S(7));
+                        hits.Add((Rectangle.Round(r), c, opt));
+                        Theme.Text(g, opt, Theme.Body, sel && en ? Color.White : en ? Theme.TextSecondary : Theme.TextMuted, Rectangle.Round(r),
+                            TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter);
+                    }
+                    y += this.S(78);
+                    break;
+                }
+
+                case InfoItem info:
+                    TextRenderer.DrawText(g, info.Text(), Theme.Small, new Rectangle(pad, y + this.S(4), w, this.S(40)), Theme.TextSecondary,
+                        TextFormatFlags.WordBreak | TextFormatFlags.NoPrefix);
+                    y += this.S(26) + (TextRenderer.MeasureText(info.Text(), Theme.Small).Width > w ? this.S(18) : 0);
+                    break;
+            }
+        }
+
+        if (error != null)
+        {
+            y += this.S(10);
+            int d = this.S(8);
+            using (var b = new SolidBrush(Theme.Warning)) g.FillEllipse(b, pad, y + this.S(6), d, d);
+            Theme.Text(g, error, Theme.Small, Theme.TextPrimary, new Rectangle(pad + d + this.S(8), y, w - d - this.S(8), this.S(20)), TextFormatFlags.VerticalCenter);
+        }
+
+        Theme.Text(g, "Settings save automatically", Theme.Small, Theme.TextMuted,
+            new Rectangle(pad, Height - this.S(44), w, this.S(20)), TextFormatFlags.VerticalCenter);
+    }
+}
+
+/// <summary>Dimmed snapshot of the window behind the drawer; clicking it closes the drawer.</summary>
+public sealed class DimOverlay : PaintedControl
+{
+    public Bitmap? Snapshot { get; set; }
+
+    protected override void OnPaint(PaintEventArgs e)
+    {
+        var g = e.Graphics;
+        if (Snapshot != null) g.DrawImageUnscaled(Snapshot, 0, 0);
+        using var b = new SolidBrush(Color.FromArgb(150, 0, 0, 0));
+        g.FillRectangle(b, ClientRectangle);
+    }
+
+    protected override void Dispose(bool disposing) { if (disposing) Snapshot?.Dispose(); base.Dispose(disposing); }
+}

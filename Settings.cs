@@ -1,0 +1,178 @@
+using System.Diagnostics;
+using System.Security;
+using System.Text;
+using System.Text.Json;
+using Microsoft.Win32;
+
+namespace PcTuneUp;
+
+/// <summary>Saved to %APPDATA%\PcTuneUp\settings.json.</summary>
+public sealed class AppSettings
+{
+    public bool AlwaysAdmin { get; set; }
+    public bool RunOnStartup { get; set; }
+    public bool AutoSort { get; set; } = true;
+    public bool AutoClean { get; set; }
+    public string AutoCleanFrequency { get; set; } = "Weekly";   // Daily, Weekly, Monthly
+    public string AutoCleanTime { get; set; } = "12:00";
+    public bool AutoCleanRecycleBin { get; set; }
+    public List<string>? CleanerTicks { get; set; }
+    public Dictionary<string, string> Sorts { get; set; } = [];
+    public DateTime? LastAutoClean { get; set; }
+    public long LastAutoCleanFreed { get; set; }
+    public DateTime? LastSeenAutoClean { get; set; }
+
+    public static readonly string Folder = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "PcTuneUp");
+    public static string DefaultPath => Path.Combine(Folder, "settings.json");
+    public static AppSettings Current { get; private set; } = Load();
+
+    public static AppSettings Load(string? path = null)
+    {
+        try { return JsonSerializer.Deserialize<AppSettings>(File.ReadAllText(path ?? DefaultPath)) ?? new(); }
+        catch { return new(); }
+    }
+
+    public void Save(string? path = null)
+    {
+        try
+        {
+            path ??= DefaultPath;
+            Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+            // A scheduled auto-clean may have written while the app was open: keep its result
+            var disk = Load(path);
+            if (disk.LastAutoClean > LastAutoClean) { LastAutoClean = disk.LastAutoClean; LastAutoCleanFreed = disk.LastAutoCleanFreed; }
+            File.WriteAllText(path, JsonSerializer.Serialize(this, new JsonSerializerOptions { WriteIndented = true }));
+        }
+        catch { }
+    }
+}
+
+/// <summary>"Run on startup": a value in the user's Run key that opens the app minimized.</summary>
+public static class AutoStart
+{
+    const string RunKey = @"Software\Microsoft\Windows\CurrentVersion\Run";
+    const string ValueName = "PcTuneUp";
+
+    public static bool Set(bool on, string? keyPath = null)
+    {
+        try
+        {
+            using var k = Registry.CurrentUser.CreateSubKey(keyPath ?? RunKey, writable: true);
+            if (on) k.SetValue(ValueName, $"\"{Environment.ProcessPath}\" --startup");
+            else k.DeleteValue(ValueName, false);
+            return true;
+        }
+        catch { return false; }
+    }
+
+    public static bool IsSet(string? keyPath = null)
+    {
+        using var k = Registry.CurrentUser.OpenSubKey(keyPath ?? RunKey);
+        return k?.GetValue(ValueName) != null;
+    }
+}
+
+/// <summary>Auto-clean = a Task Scheduler task (current user, no admin) that runs "PcTuneUp.exe --autoclean".</summary>
+public static class AutoCleanTask
+{
+    public const string TaskName = "PcTuneUp Auto-clean";
+
+    public static string BuildXml(string frequency, string time, string command, string arguments)
+    {
+        var parts = time.Split(':');
+        var start = DateTime.Today.AddHours(int.Parse(parts[0])).AddMinutes(int.Parse(parts[1]));
+        string schedule = frequency switch
+        {
+            "Daily" => "<ScheduleByDay><DaysInterval>1</DaysInterval></ScheduleByDay>",
+            "Monthly" => "<ScheduleByMonth><DaysOfMonth><Day>1</Day></DaysOfMonth><Months><January/><February/><March/><April/><May/><June/><July/><August/><September/><October/><November/><December/></Months></ScheduleByMonth>",
+            _ => "<ScheduleByWeek><DaysOfWeek><Sunday/></DaysOfWeek><WeeksInterval>1</WeeksInterval></ScheduleByWeek>",
+        };
+        return $"""
+            <?xml version="1.0" encoding="UTF-16"?>
+            <Task version="1.2" xmlns="http://schemas.microsoft.com/windows/2004/02/mit/task">
+              <RegistrationInfo><Description>PC TuneUp auto-clean</Description></RegistrationInfo>
+              <Triggers>
+                <CalendarTrigger>
+                  <StartBoundary>{start:yyyy-MM-ddTHH:mm:ss}</StartBoundary>
+                  <Enabled>true</Enabled>
+                  {schedule}
+                </CalendarTrigger>
+              </Triggers>
+              <Principals><Principal id="Author"><LogonType>InteractiveToken</LogonType><RunLevel>LeastPrivilege</RunLevel></Principal></Principals>
+              <Settings>
+                <MultipleInstancesPolicy>IgnoreNew</MultipleInstancesPolicy>
+                <DisallowStartIfOnBatteries>false</DisallowStartIfOnBatteries>
+                <StopIfGoingOnBatteries>false</StopIfGoingOnBatteries>
+                <StartWhenAvailable>true</StartWhenAvailable>
+                <ExecutionTimeLimit>PT1H</ExecutionTimeLimit>
+                <Enabled>true</Enabled>
+              </Settings>
+              <Actions Context="Author"><Exec><Command>{SecurityElement.Escape(command)}</Command><Arguments>{SecurityElement.Escape(arguments)}</Arguments></Exec></Actions>
+            </Task>
+            """;
+    }
+
+    public static bool Register(string frequency, string time, string? taskName = null, string? command = null, string arguments = "--autoclean")
+    {
+        var xmlPath = Path.Combine(Path.GetTempPath(), $"pctuneup-task-{Guid.NewGuid():N}.xml");
+        try
+        {
+            File.WriteAllText(xmlPath, BuildXml(frequency, time, command ?? Environment.ProcessPath!, arguments), Encoding.Unicode);
+            return Schtasks($"/Create /TN \"{taskName ?? TaskName}\" /XML \"{xmlPath}\" /F") == 0;
+        }
+        finally { try { File.Delete(xmlPath); } catch { } }
+    }
+
+    public static bool Remove(string? taskName = null) => Schtasks($"/Delete /TN \"{taskName ?? TaskName}\" /F") == 0 || !Exists(taskName);
+
+    public static bool Exists(string? taskName = null) => Schtasks($"/Query /TN \"{taskName ?? TaskName}\"") == 0;
+
+    static int Schtasks(string args)
+    {
+        try
+        {
+            using var p = Process.Start(new ProcessStartInfo("schtasks.exe", args)
+            {
+                UseShellExecute = false, CreateNoWindow = true, RedirectStandardOutput = true, RedirectStandardError = true,
+            })!;
+            p.StandardOutput.ReadToEnd();
+            p.StandardError.ReadToEnd();
+            p.WaitForExit();
+            return p.ExitCode;
+        }
+        catch { return -1; }
+    }
+}
+
+/// <summary>What the scheduled run does: the Cleaner's ticked items with the usual safety rules. Recycle Bin only if allowed.</summary>
+public static class AutoClean
+{
+    public static List<JunkItem> Plan(AppSettings s) =>
+        Targets.All().Where(i => i is RecycleBinItem
+            ? s.AutoCleanRecycleBin
+            : s.CleanerTicks?.Contains(i.Name) ?? i.DefaultOn).ToList();
+
+    public static int Run()
+    {
+        var s = AppSettings.Load();
+        long freed = 0;
+        var log = new StringBuilder($"--- Auto-clean {DateTime.Now:yyyy-MM-dd HH:mm} ---\r\n");
+        foreach (var it in Plan(s))
+        {
+            var r = it.Clean();
+            freed += r.FreedBytes;
+            log.AppendLine(r.SkippedReason != null ? $"{it.Name}: skipped, {r.SkippedReason}" : $"{it.Name}: freed {Report.Fmt(r.FreedBytes)}");
+        }
+        log.AppendLine($"Total freed: {Report.Fmt(freed)}");
+        try
+        {
+            Directory.CreateDirectory(AppSettings.Folder);
+            File.AppendAllText(Path.Combine(AppSettings.Folder, "autoclean.log"), log.ToString());
+        }
+        catch { }
+        s.LastAutoClean = DateTime.Now;
+        s.LastAutoCleanFreed = freed;
+        s.Save();
+        return 0;
+    }
+}

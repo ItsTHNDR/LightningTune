@@ -31,6 +31,14 @@ public static class Theme
     public static readonly Font Small = new(FamilyText, 9f);
     public static readonly Font Button = new(FamilyText, 10f, FontStyle.Bold);
     public static readonly Font Mono = new("Consolas", 9.5f);
+    public static readonly Font Icons = new(Pick("Segoe Fluent Icons", "Segoe MDL2 Assets"), 12f);
+    public static readonly Font Section = new(FamilyText, 8.5f, FontStyle.Bold);
+
+    // Icon glyphs (same code points in Segoe Fluent Icons and Segoe MDL2 Assets)
+    public const string GlyphSettings = "";
+    public const string GlyphShield = "";
+    public const string GlyphSort = "";
+    public const string GlyphClose = "";
 
     static string Pick(params string[] names)
     {
@@ -64,6 +72,10 @@ public static class Theme
 
     public static void Text(Graphics g, string s, Font f, Color c, Rectangle r, TextFormatFlags flags = 0) =>
         TextRenderer.DrawText(g, s, f, r, c, flags | TextFormatFlags.NoPrefix | TextFormatFlags.EndEllipsis | TextFormatFlags.SingleLine);
+
+    public static void Glyph(Graphics g, string glyph, Color c, Rectangle r) =>
+        TextRenderer.DrawText(g, glyph, Icons, r, c, TextFormatFlags.NoPrefix | TextFormatFlags.NoPadding |
+            TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.SingleLine);
 
     // Dark title bar + matching caption color (Windows 11)
     [DllImport("dwmapi.dll")] static extern int DwmSetWindowAttribute(IntPtr hwnd, int attr, ref int value, int size);

@@ -9,7 +9,9 @@ Run `publish\PcTuneUp.exe`.
 - **Updates**: outdated apps from winget. Tick, hit **Update selected**.
 - **Shortcuts**: dead desktop/Start menu shortcuts. Removed ones go to the Recycle Bin.
 
-All-users startup apps and shortcuts need the app run as admin to change.
+All-users startup apps and shortcuts need admin: hit **Run as admin** (top right).
+
+Each tab has a **Sort** button. The gear opens **Settings**: always run as admin, run on startup, auto sort, and **auto-clean** (Task Scheduler task running `PcTuneUp.exe --autoclean` daily/weekly/monthly, log in `%APPDATA%\PcTuneUp\autoclean.log`). Settings live in `%APPDATA%\PcTuneUp\settings.json`.
 
 ## Safety rules
 - Only deletes inside the spots listed in `Targets.cs`.
