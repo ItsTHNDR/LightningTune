@@ -21,7 +21,7 @@ public sealed class AutoCleanPicker : Form
                 Sub = it is RecycleBinItem ? "Empties it for good, no undo" : it.Note,
             });
 
-        Text = "PC TuneUp";
+        Text = Program.AppName;
         Icon = AppIcon.Get() ?? Icon;
         FormBorderStyle = FormBorderStyle.FixedSingle;
         MaximizeBox = MinimizeBox = false;

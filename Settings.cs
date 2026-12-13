@@ -76,7 +76,7 @@ public sealed class AppSettings
 public static class AutoStart
 {
     const string RunKey = @"Software\Microsoft\Windows\CurrentVersion\Run";
-    const string ValueName = "PcTuneUp";
+    const string ValueName = "PcTuneUp";   // kept from the old name so existing setups keep working
 
     public static bool Set(bool on, string? keyPath = null)
     {
@@ -100,7 +100,7 @@ public static class AutoStart
 /// <summary>Auto-clean = a Task Scheduler task (current user, no admin) that runs "PcTuneUp.exe --autoclean".</summary>
 public static class AutoCleanTask
 {
-    public const string TaskName = "PcTuneUp Auto-clean";
+    public const string TaskName = "PcTuneUp Auto-clean";   // kept from the old name so existing setups keep working
 
     public static string BuildXml(string frequency, string time, string command, string arguments)
     {
@@ -115,7 +115,7 @@ public static class AutoCleanTask
         return $"""
             <?xml version="1.0" encoding="UTF-16"?>
             <Task version="1.2" xmlns="http://schemas.microsoft.com/windows/2004/02/mit/task">
-              <RegistrationInfo><Description>PC TuneUp auto-clean</Description></RegistrationInfo>
+              <RegistrationInfo><Description>LightningTune auto-clean</Description></RegistrationInfo>
               <Triggers>
                 <CalendarTrigger>
                   <StartBoundary>{start:yyyy-MM-ddTHH:mm:ss}</StartBoundary>

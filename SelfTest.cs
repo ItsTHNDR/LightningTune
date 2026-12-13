@@ -215,6 +215,9 @@ static class SelfTest
             Check(relOk != null && relOk.Version == new Version(0, 1, 1) && relOk.Size == 123 && relOk.Sha256 == "abc", "updates: release JSON parsed");
             Check(Updater.Parse(Rel("v0.1.1", "https://evil.example/PcTuneUp.exe", null)) == null, "updates: download from anywhere but this repo refused");
             Check(Updater.Parse("""{"tag_name":"v0.1.1","assets":[]}""") == null, "updates: release without the exe ignored");
+            var relBase = $"https://github.com/{Updater.Repo}/releases/download/v0.1.2/";
+            var both = Updater.Parse($$"""{"tag_name":"v0.1.2","assets":[{"name":"PcTuneUp.exe","size":1,"browser_download_url":"{{relBase}}PcTuneUp.exe"},{"name":"LightningTune.exe","size":2,"browser_download_url":"{{relBase}}LightningTune.exe"}]}""");
+            Check(both?.Url.EndsWith("LightningTune.exe") == true && relOk?.Url.EndsWith("PcTuneUp.exe") == true, "updates: picks LightningTune.exe, still takes the old PcTuneUp.exe name");
 
             var me = Environment.ProcessPath!;
             string meHash;
@@ -264,7 +267,7 @@ static class SelfTest
             // App icon
             var ico = AppIcon.Get();
             using (var big = Icon.ExtractIcon(Environment.ProcessPath!, 0, 256))   // the way Explorer reads the exe icon
-                Check(ico != null && big?.Width == 256, "icon: thunder gauge built in, sizes up to 256 px");
+                Check(ico != null && big?.Width == 256, "icon: built in, sizes up to 256 px");
 
             // Recycle Bin query (read only)
             var rb = new RecycleBinItem { Name = "rb" };

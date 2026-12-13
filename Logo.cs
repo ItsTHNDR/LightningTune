@@ -3,19 +3,17 @@ using System.Drawing.Imaging;
 
 namespace PcTuneUp;
 
-/// <summary>The thunder gauge: a rounded tile with a gauge ring and a lightning bolt as the needle.</summary>
+/// <summary>The LightningTune logo: a rounded tile with a white lightning bolt and two cleaning sparkles.</summary>
 public static class Logo
 {
-    public static readonly Color BoltColor = Color.FromArgb(0xFF, 0xD2, 0x3F);
-    static readonly Color TileTop = Color.FromArgb(0x3A, 0x93, 0xF0), TileBottom = Color.FromArgb(0x1A, 0x5C, 0xB8);
+    static readonly Color TileTop = ColorTranslator.FromHtml("#22D3B4"), TileBottom = ColorTranslator.FromHtml("#0E8F8A");
 
-    /// <summary>Draws the logo into r. tile = null uses the blue gradient of the app icon.</summary>
+    /// <summary>Draws the logo into r. tile = null uses the teal gradient of the app icon.</summary>
     public static void Draw(Graphics g, RectangleF r, Color? tile = null)
     {
         g.SmoothingMode = SmoothingMode.AntiAlias;
         g.PixelOffsetMode = PixelOffsetMode.HighQuality;
         float s = r.Width;
-        bool tiny = s < 28;    // 16-24 px: fewer details so it stays readable
 
         using (var path = Theme.Round(r, s * 0.22f))
         {
@@ -23,51 +21,35 @@ public static class Logo
             else { using var b = new LinearGradientBrush(r, TileTop, TileBottom, 90f); g.FillPath(b, path); }
         }
 
-        // Gauge ring: 240° arc around a pivot a little below the middle
-        var c = new PointF(r.X + s * 0.5f, r.Y + s * (tiny ? 0.60f : 0.58f));
-        float R = s * (tiny ? 0.33f : 0.31f);
-        using (var ring = new Pen(Color.FromArgb(235, 255, 255, 255), s * (tiny ? 0.09f : 0.075f)) { StartCap = LineCap.Round, EndCap = LineCap.Round })
-            g.DrawArc(ring, c.X - R, c.Y - R, R * 2, R * 2, 150, 240);
-
-        if (!tiny)   // tick marks inside the ring
+        using var bolt = Bolt(new RectangleF(r.X + s * 0.20f, r.Y + s * 0.17f, s * 0.50f, s * 0.68f));
+        if (s >= 32)   // soft drop shadow, skipped at tiny sizes so the edges stay crisp
         {
-            using var tick = new Pen(Color.FromArgb(150, 255, 255, 255), s * 0.035f) { StartCap = LineCap.Round, EndCap = LineCap.Round };
-            foreach (var deg in new[] { 150f, 210f, 270f, 330f, 390f })
-            {
-                double a = deg * Math.PI / 180;
-                float r1 = R * 0.70f, r2 = R * 0.82f;
-                g.DrawLine(tick, c.X + (float)Math.Cos(a) * r1, c.Y + (float)Math.Sin(a) * r1, c.X + (float)Math.Cos(a) * r2, c.Y + (float)Math.Sin(a) * r2);
-            }
+            using var sp = (GraphicsPath)bolt.Clone();
+            using var m = new Matrix(); m.Translate(s * 0.02f, s * 0.03f); sp.Transform(m);
+            using var sb = new SolidBrush(Color.FromArgb(55, 0, 0, 0));
+            g.FillPath(sb, sp);
         }
+        using (var b = new SolidBrush(Color.White)) g.FillPath(b, bolt);
+        Sparkle(g, new PointF(r.X + s * 0.76f, r.Y + s * 0.28f), s * (s < 28 ? 0.13f : 0.11f), Color.White);
+        if (s >= 24) Sparkle(g, new PointF(r.X + s * 0.78f, r.Y + s * 0.62f), s * 0.065f, Color.FromArgb(220, 255, 255, 255));
+    }
 
-        // Lightning bolt needle, pointing up-right from the pivot
-        float len = R * (tiny ? 1.18f : 1.12f), wid = len * (tiny ? 0.95f : 0.82f);
-        PointF[] bolt =
-        [
-            new(0.22f, -1.00f), new(-0.46f, -0.30f), new(-0.04f, -0.30f), new(-0.18f, 0.12f),
-            new(0.48f, -0.58f), new(0.06f, -0.58f),
-        ];
-        using (var bp = new GraphicsPath())
-        {
-            bp.AddPolygon(bolt.Select(p => new PointF(p.X * wid, p.Y * len)).ToArray());
-            using var m = new Matrix();
-            m.Translate(c.X, c.Y);
-            m.Rotate(26);
-            bp.Transform(m);
-            if (!tiny)
-            using (var shadow = new SolidBrush(Color.FromArgb(70, 0, 0, 40)))
-            {
-                using var sm = new Matrix(); sm.Translate(s * 0.015f, s * 0.025f);
-                using var sp = (GraphicsPath)bp.Clone(); sp.Transform(sm);
-                g.FillPath(shadow, sp);
-            }
-            using var fill = new SolidBrush(BoltColor);
-            g.FillPath(fill, bp);
-        }
+    static GraphicsPath Bolt(RectangleF box)
+    {
+        PointF[] pts = [new(0.62f, 0f), new(0.14f, 0.56f), new(0.46f, 0.56f), new(0.34f, 1f), new(0.88f, 0.40f), new(0.55f, 0.40f)];
+        var p = new GraphicsPath();
+        p.AddPolygon(pts.Select(q => new PointF(box.X + q.X * box.Width, box.Y + q.Y * box.Height)).ToArray());
+        return p;
+    }
 
-        // Pivot
-        float d = s * (tiny ? 0.13f : 0.11f);
-        using (var hub = new SolidBrush(Color.White)) g.FillEllipse(hub, c.X - d / 2, c.Y - d / 2, d, d);
+    static void Sparkle(Graphics g, PointF c, float rad, Color col)
+    {
+        float k = rad * 0.28f;
+        using var p = new GraphicsPath();
+        p.AddPolygon(new PointF[] { new(c.X, c.Y - rad), new(c.X + k, c.Y - k), new(c.X + rad, c.Y), new(c.X + k, c.Y + k),
+                                    new(c.X, c.Y + rad), new(c.X - k, c.Y + k), new(c.X - rad, c.Y), new(c.X - k, c.Y - k) });
+        using var b = new SolidBrush(col);
+        g.FillPath(b, p);
     }
 
     public static Bitmap Render(int size)
@@ -113,7 +95,7 @@ public static class Logo
         {
             using var b = Render(sz);
             g.DrawImageUnscaled(b, x, 290 - sz);
-            if (sz <= 128) g.DrawImageUnscaled(b, x - 256 - 30 + 30, 460 - sz);
+            if (sz <= 128) g.DrawImageUnscaled(b, x - 256, 460 - sz);
             x += sz + 30;
         }
         g.InterpolationMode = InterpolationMode.NearestNeighbor;
@@ -136,7 +118,7 @@ public static class AppIcon
 {
     static Icon? icon;
 
-    /// <summary>The thunder gauge icon for window title bars and the taskbar.</summary>
+    /// <summary>The app icon for window title bars and the taskbar.</summary>
     public static Icon? Get()
     {
         if (icon != null) return icon;

@@ -129,11 +129,11 @@ public sealed class Header : PaintedControl
         var g = Prep(e);
         int logo = this.S(46);
         var lr = new RectangleF(0, (Height - logo) / 2f, logo, logo);
-        Logo.Draw(g, lr, Theme.AccentButton);   // thunder gauge, tile in the theme color
+        Logo.Draw(g, lr, Theme.AccentButton);   // app logo, tile in the theme color
 
         int x = logo + this.S(14);
         int heroW = this.S(260);
-        Theme.Text(g, "PC TuneUp", Theme.Title, Theme.TextPrimary, new Rectangle(x, this.S(2), Width - x - heroW, this.S(34)));
+        Theme.Text(g, Program.AppName, Theme.Title, Theme.TextPrimary, new Rectangle(x, this.S(2), Width - x - heroW, this.S(34)));
 
         var sub = new Rectangle(x, this.S(36), Width - x - heroW, this.S(22));
         if (Badge != null)

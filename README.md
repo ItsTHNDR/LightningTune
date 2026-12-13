@@ -1,9 +1,9 @@
-# PC TuneUp
+# LightningTune
 
-Personal junk cleaner. Scans a fixed list of junk spots, shows sizes, deletes only what you tick after you confirm.
+PC cleaner and tune-up (used to be called PC TuneUp). Finds the junk on your PC, shows sizes, deletes only what you tick after you confirm.
 
 ## Use
-Run `publish\PcTuneUp.exe`.
+Download `LightningTune.exe` from Releases and run it. Settings > **Check for updates** keeps it current.
 - **Cleaner**: scan runs on open. Tick items (or Select all), hit **Clean selected**.
 - **Startup**: flip switches to turn startup apps on/off. Same flag Task Manager uses, nothing deleted.
 - **App Updates**: outdated apps from winget. Tick, hit **Update selected**.
@@ -13,7 +13,7 @@ Run `publish\PcTuneUp.exe`.
 
 All-users startup apps and shortcuts need admin.
 
-Each tab has a **Sort** button. The gear opens **Settings**: always run as admin, run on startup, auto sort, your own junk folders, and **auto-clean** (Customize picks exactly which spots it deletes), logs in `%APPDATA%\PcTuneUp\autoclean.log`). Settings live in `%APPDATA%\PcTuneUp\settings.json`.
+Each tab has a **Sort** button. The gear opens **Settings**: always run as admin, run on startup, auto sort, themes, your own junk folders, and **auto-clean** (Customize picks exactly which spots it deletes), logs in `%APPDATA%\PcTuneUp\autoclean.log`). Settings live in `%APPDATA%\PcTuneUp\settings.json`.
 
 ## Safety rules
 - Skips a cache while its app is open (Discord, Edge, Chrome, Unity, After Effects).

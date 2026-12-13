@@ -9,19 +9,20 @@ namespace PcTuneUp;
 public sealed record ReleaseInfo(Version Version, string Tag, string Url, long Size, string? Sha256);
 
 /// <summary>
-/// Checks the GitHub releases of this app, downloads a newer PcTuneUp.exe, checks it, and swaps it in.
-/// Swap trick: a running exe can be renamed (not deleted), so the old one becomes PcTuneUp.exe.old and goes on next start.
+/// Checks the GitHub releases of this app, downloads a newer LightningTune.exe, checks it, and swaps it in
+/// with a small PowerShell helper that waits for the app to close.
 /// </summary>
 public static class Updater
 {
     public const string Repo = "ItsTHNDR/PcTuneUp";
-    const string AssetName = "PcTuneUp.exe";
+    // The app was called PC TuneUp up to v0.1.1. Releases carry the exe under both names so old copies still update.
+    public const string AssetName = "LightningTune.exe", OldAssetName = "PcTuneUp.exe";
     static readonly HttpClient http = MakeClient();
 
     static HttpClient MakeClient()
     {
         var c = new HttpClient { Timeout = TimeSpan.FromMinutes(10) };
-        c.DefaultRequestHeaders.UserAgent.ParseAdd("PcTuneUp-Updater");
+        c.DefaultRequestHeaders.UserAgent.ParseAdd("LightningTune-Updater");
         c.DefaultRequestHeaders.Accept.ParseAdd("application/vnd.github+json");
         return c;
     }
@@ -45,9 +46,10 @@ public static class Updater
         var root = doc.RootElement;
         var tag = root.GetProperty("tag_name").GetString() ?? "";
         if (ParseTag(tag) is not { } ver) return null;
-        foreach (var a in root.GetProperty("assets").EnumerateArray())
+        var assets = root.GetProperty("assets").EnumerateArray().ToList();
+        bool Named(JsonElement a, string n) => string.Equals(a.GetProperty("name").GetString(), n, StringComparison.OrdinalIgnoreCase);
+        foreach (var a in assets.Where(a => Named(a, AssetName)).Concat(assets.Where(a => Named(a, OldAssetName))))
         {
-            if (!string.Equals(a.GetProperty("name").GetString(), AssetName, StringComparison.OrdinalIgnoreCase)) continue;
             var url = a.GetProperty("browser_download_url").GetString() ?? "";
             if (!url.StartsWith($"https://github.com/{Repo}/releases/download/", StringComparison.OrdinalIgnoreCase)) return null;
             string? sha = a.TryGetProperty("digest", out var d) && d.GetString() is { } s && s.StartsWith("sha256:") ? s[7..].ToLowerInvariant() : null;
@@ -60,7 +62,7 @@ public static class Updater
     public static async Task<ReleaseInfo?> CheckAsync()
     {
         var json = await http.GetStringAsync($"https://api.github.com/repos/{Repo}/releases/latest");
-        var rel = Parse(json) ?? throw new InvalidOperationException("The latest release has no PcTuneUp.exe");
+        var rel = Parse(json) ?? throw new InvalidOperationException("The latest release has no LightningTune.exe");
         return rel.Version > Current ? rel : null;
     }
 
@@ -71,7 +73,7 @@ public static class Updater
     {
         Directory.CreateDirectory(UpdateFolder);
         foreach (var old in Directory.GetFiles(UpdateFolder)) try { File.Delete(old); } catch { }
-        var path = Path.Combine(UpdateFolder, $"PcTuneUp-{rel.Tag}.exe");
+        var path = Path.Combine(UpdateFolder, $"LightningTune-{rel.Tag}.exe");
         var part = path + ".part";
 
         using (var resp = await http.GetAsync(rel.Url, HttpCompletionOption.ResponseHeadersRead))

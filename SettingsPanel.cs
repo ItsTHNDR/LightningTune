@@ -34,7 +34,7 @@ public sealed class SettingsPanel : PaintedControl
             new HeaderItem("GENERAL"),
             new SwitchItem("Always run as admin", "Asks for admin each time you open the app",
                 () => S.AlwaysAdmin, v => { S.AlwaysAdmin = v; S.Save(); return true; }),
-            new SwitchItem("Run on startup", "Opens PC TuneUp minimized when Windows starts",
+            new SwitchItem("Run on startup", "Opens LightningTune minimized when Windows starts",
                 () => S.RunOnStartup, v =>
                 {
                     if (!AutoStart.Set(v)) return Fail("Couldn't change the startup entry");

@@ -2,6 +2,8 @@ namespace PcTuneUp;
 
 static class Program
 {
+    public const string AppName = "LightningTune";
+
     /// <summary>One-line note for the log when the window opens (e.g. after an update).</summary>
     public static string? StartNote;
 
@@ -10,7 +12,7 @@ static class Program
     {
         string? Arg(string flag) => args.Length >= 2 && args[0] == flag ? args[1] : null;
 
-        // PcTuneUp.exe --report out.txt : scan only, write sizes, delete nothing
+        // LightningTune.exe --report out.txt : scan only, write sizes, delete nothing
         if (Arg("--report") is { } reportPath)
         {
             var items = Catalog.Discover(AppSettings.Current);
@@ -19,7 +21,7 @@ static class Program
             return 0;
         }
 
-        // PcTuneUp.exe --list out.txt : read-only dump of startup apps, broken shortcuts, updates
+        // LightningTune.exe --list out.txt : read-only dump of startup apps, broken shortcuts, updates
         if (Arg("--list") is { } listPath)
         {
             var sb = new System.Text.StringBuilder();
@@ -47,7 +49,7 @@ static class Program
             return 0;
         }
 
-        // PcTuneUp.exe --selftest out.txt : checks the safety rules on a throwaway sandbox
+        // LightningTune.exe --selftest out.txt : checks the safety rules on a throwaway sandbox
         if (Arg("--selftest") is { } testPath)
         {
             var (ok, text) = SelfTest.Run();
@@ -58,10 +60,10 @@ static class Program
         // Scheduled task entry point: cleans the ticked junk quietly, logs to %APPDATA%\PcTuneUp\autoclean.log
         if (args.Length >= 1 && args[0] == "--autoclean") return AutoClean.Run();
 
-        // PcTuneUp.exe --make-icon app.ico preview.png : draws the app icon (dev)
+        // LightningTune.exe --make-icon app.ico preview.png : draws the app icon (dev)
         if (args.Length >= 3 && args[0] == "--make-icon") { Logo.WriteIco(args[1]); Logo.WritePreview(args[2]); return 0; }
 
-        // PcTuneUp.exe --update-now : what the Update now button does, without the window (dev testing)
+        // LightningTune.exe --update-now : what the Update now button does, without the window (dev testing)
         if (args.Length >= 1 && args[0] == "--update-now")
         {
             var rel = Updater.CheckAsync().GetAwaiter().GetResult();
@@ -70,7 +72,7 @@ static class Program
             return 0;
         }
 
-        // PcTuneUp.exe --update-test x out.txt : check, download and verify only (installs nothing)
+        // LightningTune.exe --update-test x out.txt : check, download and verify only (installs nothing)
         if (args.Length >= 3 && args[0] == "--update-test")
         {
             var log = new System.Text.StringBuilder($"current {Updater.CurrentText}\n");

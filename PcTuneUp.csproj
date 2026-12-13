@@ -7,11 +7,11 @@
     <Nullable>enable</Nullable>
     <ImplicitUsings>enable</ImplicitUsings>
     <ApplicationHighDpiMode>PerMonitorV2</ApplicationHighDpiMode>
-    <AssemblyName>PcTuneUp</AssemblyName>
+    <AssemblyName>LightningTune</AssemblyName>
     <RootNamespace>PcTuneUp</RootNamespace>
-    <Version>0.1.1</Version>
-    <Product>PC TuneUp</Product>
-    <Description>PC TuneUp</Description>
+    <Version>0.1.2</Version>
+    <Product>LightningTune</Product>
+    <Description>LightningTune</Description>
     <!-- No designer: controls are built in code, so designer serialization hints don't apply -->
     <NoWarn>$(NoWarn);WFO1000</NoWarn>
     <ApplicationIcon>app.ico</ApplicationIcon>

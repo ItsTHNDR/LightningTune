@@ -26,7 +26,7 @@ public sealed class MainForm : Form
         this.shotPath = shotPath;
         this.shotTab = shotTab;
         this.shotDialog = shotDialog;
-        Text = "PC TuneUp" + (Util.IsAdmin ? " (Admin)" : "");
+        Text = Program.AppName + (Util.IsAdmin ? " (Admin)" : "");
         Icon = AppIcon.Get() ?? Icon;
         BackColor = Theme.Window;
         ForeColor = Theme.TextPrimary;
