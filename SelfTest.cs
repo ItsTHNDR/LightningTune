@@ -261,6 +261,11 @@ static class SelfTest
             Theme.Apply(Themes.Dark);
             Check(lightOk && Theme.Window == Theme.Hex("#141414"), "themes: switching changes the colors and back");
 
+            // App icon
+            var ico = AppIcon.Get();
+            using (var big = new Icon(typeof(AppIcon).Assembly.GetManifestResourceStream("app.ico")!, 256, 256))
+                Check(ico != null && big.Width == 256, "icon: thunder gauge built in, sizes up to 256 px");
+
             // Recycle Bin query (read only)
             var rb = new RecycleBinItem { Name = "rb" };
             long rbSize = rb.Measure();

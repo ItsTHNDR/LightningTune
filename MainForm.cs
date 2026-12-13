@@ -27,6 +27,7 @@ public sealed class MainForm : Form
         this.shotTab = shotTab;
         this.shotDialog = shotDialog;
         Text = "PC TuneUp" + (Util.IsAdmin ? " (Admin)" : "");
+        Icon = AppIcon.Get() ?? Icon;
         BackColor = Theme.Window;
         ForeColor = Theme.TextPrimary;
         AutoScaleMode = AutoScaleMode.None;

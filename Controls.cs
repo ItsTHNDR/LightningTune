@@ -129,19 +129,7 @@ public sealed class Header : PaintedControl
         var g = Prep(e);
         int logo = this.S(46);
         var lr = new RectangleF(0, (Height - logo) / 2f, logo, logo);
-        Theme.FillRound(g, Theme.AccentButton, lr, this.S(12));
-
-        // Gauge glyph: half ring + needle
-        using (var pen = new Pen(Color.White, this.S(3)) { StartCap = LineCap.Round, EndCap = LineCap.Round })
-        {
-            float pad = this.S(11);
-            var ring = new RectangleF(lr.X + pad, lr.Y + pad + this.S(4), logo - pad * 2, logo - pad * 2);
-            g.DrawArc(pen, ring, 180, 180);
-            var c = new PointF(ring.X + ring.Width / 2, ring.Y + ring.Height / 2);
-            g.DrawLine(pen, c, new PointF(c.X + ring.Width * 0.30f, c.Y - ring.Height * 0.30f));
-            using var dot = new SolidBrush(Color.White);
-            g.FillEllipse(dot, c.X - this.S(2.5f), c.Y - this.S(2.5f), this.S(5), this.S(5));
-        }
+        Logo.Draw(g, lr, Theme.AccentButton);   // thunder gauge, tile in the theme color
 
         int x = logo + this.S(14);
         int heroW = this.S(260);

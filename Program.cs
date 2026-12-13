@@ -58,6 +58,9 @@ static class Program
         // Scheduled task entry point: cleans the ticked junk quietly, logs to %APPDATA%\PcTuneUp\autoclean.log
         if (args.Length >= 1 && args[0] == "--autoclean") return AutoClean.Run();
 
+        // PcTuneUp.exe --make-icon app.ico preview.png : draws the app icon (dev)
+        if (args.Length >= 3 && args[0] == "--make-icon") { Logo.WriteIco(args[1]); Logo.WritePreview(args[2]); return 0; }
+
         // PcTuneUp.exe --update-now : what the Update now button does, without the window (dev testing)
         if (args.Length >= 1 && args[0] == "--update-now")
         {

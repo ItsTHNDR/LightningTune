@@ -22,6 +22,7 @@ public sealed class AutoCleanPicker : Form
             });
 
         Text = "PC TuneUp";
+        Icon = AppIcon.Get() ?? Icon;
         FormBorderStyle = FormBorderStyle.FixedSingle;
         MaximizeBox = MinimizeBox = false;
         ShowInTaskbar = false;

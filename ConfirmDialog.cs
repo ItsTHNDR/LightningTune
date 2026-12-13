@@ -13,6 +13,7 @@ public sealed class ConfirmDialog : Form
         this.title = title; this.body = body; this.warning = warning;
         ok.Text = okText;
         Text = "PC TuneUp";
+        Icon = AppIcon.Get() ?? Icon;
         FormBorderStyle = FormBorderStyle.FixedSingle;
         MaximizeBox = MinimizeBox = false;
         ShowInTaskbar = false;

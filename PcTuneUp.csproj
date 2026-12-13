@@ -14,6 +14,11 @@
     <Description>PC TuneUp</Description>
     <!-- No designer: controls are built in code, so designer serialization hints don't apply -->
     <NoWarn>$(NoWarn);WFO1000</NoWarn>
+    <ApplicationIcon>app.ico</ApplicationIcon>
   </PropertyGroup>
+
+  <ItemGroup>
+    <EmbeddedResource Include="app.ico" LogicalName="app.ico" />
+  </ItemGroup>
 
 </Project>
