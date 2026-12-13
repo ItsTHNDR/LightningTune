@@ -6,7 +6,8 @@ public sealed class MainForm : Form
 {
     readonly Header header = new();
     readonly TabBar tabs = new();
-    readonly List<Page> pages = [new CleanerPage(), new StartupPage(), new UpdatesPage(), new DriverUpdatesPage(), new ShortcutsPage(), new DiskHealthPage()];
+    readonly HomePage home = new();
+    readonly List<Page> pages;
     readonly LogCard log = new();
     readonly FlatButton adminBtn = new() { Glyph = Theme.GlyphShield };
     readonly FlatButton gearBtn = new() { Glyph = Theme.GlyphSettings };
@@ -19,10 +20,17 @@ public sealed class MainForm : Form
     readonly bool shotDialog;
 
     Page Active => pages[tabs.Active];
-    static string AdminText => Util.IsAdmin ? "Running as admin" : "Run as admin";
+    static string AdminText => Util.IsAdmin ? "Admin mode" : "Run as admin";
 
     public MainForm(string? shotPath = null, int shotTab = 0, bool shotDialog = false, bool startMinimized = false)
     {
+        pages =
+        [
+            home, new CleanerPage(), new BigFilesPage(), new UninstallerPage(), new StartupPage(), new GamingPage(),
+            new UpdatesPage(), new DriverUpdatesPage(), new ShortcutsPage(), new DiskHealthPage(),
+        ];
+        home.Others = pages.Skip(1).ToList();
+        home.GoTo += p => tabs.Select(pages.IndexOf(p));
         this.shotPath = shotPath;
         this.shotTab = shotTab;
         this.shotDialog = shotDialog;
@@ -32,9 +40,9 @@ public sealed class MainForm : Form
         ForeColor = Theme.TextPrimary;
         AutoScaleMode = AutoScaleMode.None;
         StartPosition = FormStartPosition.CenterScreen;
-        MinimumSize = new Size(this.S(820), this.S(640));
+        MinimumSize = new Size(this.S(940), this.S(680));
         var work = Screen.PrimaryScreen?.WorkingArea ?? new Rectangle(0, 0, 1920, 1080);
-        ClientSize = new Size(this.S(1080), Math.Min(this.S(960), work.Height - this.S(60)));
+        ClientSize = new Size(Math.Min(this.S(1180), work.Width - this.S(40)), Math.Min(this.S(960), work.Height - this.S(60)));
         if (startMinimized) WindowState = FormWindowState.Minimized;
 
         // Admin button: relaunches elevated. Turns into a quiet label once we are admin.
@@ -57,7 +65,12 @@ public sealed class MainForm : Form
         {
             p.Visible = p == pages[0];
             p.Log = line => log.Box.AppendText(line + "\r\n");
-            p.Changed += () => { if (p == Active) SyncHeader(); PerformLayout(); tabs.Invalidate(); };
+            p.Changed += () =>
+            {
+                if (p != home) home.Recalc();
+                if (p == Active) SyncHeader();
+                tabs.Invalidate();
+            };
             Controls.Add(p);
         }
         Controls.Add(overlay);
@@ -74,11 +87,26 @@ public sealed class MainForm : Form
         Shown += async (_, _) =>
         {
             if (Program.StartNote != null) log.Box.AppendText(Program.StartNote + "\r\n");
+            if (AppSettings.Current.GamingOn) log.Box.AppendText("Gaming mode is still on, stop it in the Gaming Mode tab\r\n");
             ReportAutoClean();
-            await pages[0].EnsureLoadedAsync();
-            await Task.WhenAll(pages.Skip(1).Select(p => p.EnsureLoadedAsync()));   // fills the tab counts (driver check is slow, so all at once)
+            await home.EnsureLoadedAsync();
+            var cleaner = pages[1].EnsureLoadedAsync();   // junk scan first, then everything else at once (driver check is slow)
+            var rest = Task.WhenAll(pages.Skip(2).Where(p => p.LoadOnStart).Select(p => p.EnsureLoadedAsync()));
+            if (this.shotPath == null) _ = ShowWhatsNew();
+            await cleaner;
+            await rest;
             if (this.shotPath != null) await Snap(this.shotPath);
         };
+    }
+
+    /// <summary>Once after an update (or a newer exe), shows this version's release notes.</summary>
+    async Task ShowWhatsNew()
+    {
+        var s = AppSettings.Current;
+        var now = Updater.Current.ToString(3);
+        bool show = WhatsNew.ShouldShow(s.LastVersionSeen, Updater.Current, Program.JustUpdated);
+        if (s.LastVersionSeen != now) { s.LastVersionSeen = now; s.Save(); }
+        if (show) await WhatsNewDialog.ShowFor(this, true);
     }
 
     /// <summary>Tells you in the log if a scheduled auto-clean ran since you last opened the app.</summary>
@@ -171,17 +199,21 @@ public sealed class MainForm : Form
         if (settings == null) return;
         int p = this.S(24), w = ClientSize.Width - p * 2, h = ClientSize.Height;
         header.Bounds = new Rectangle(p, p, w, this.S(64));
-        int ty = header.Bottom + this.S(18);
-        gearBtn.Location = new Point(p + w - gearBtn.Width, ty);
-        // Admin button shows just the shield when the tabs need the room
+        int top = header.Bottom + this.S(20);
+
+        // Sidebar: tabs on the left, Run as admin + settings at its bottom
+        int side = this.S(216);
+        int by = h - p - this.S(40);
+        gearBtn.Location = new Point(p + side - gearBtn.Width, by);
         adminBtn.Text = AdminText;
-        adminBtn.Size = adminBtn.Measure();
-        if (tabs.NeededWidth(this.S(14)) > gearBtn.Left - this.S(26) - adminBtn.Width - p) { adminBtn.Text = ""; adminBtn.Size = adminBtn.Measure(); }
-        adminBtn.Location = new Point(gearBtn.Left - this.S(10) - adminBtn.Width, ty);
-        tabs.Bounds = new Rectangle(p, ty, adminBtn.Left - this.S(16) - p, this.S(40));
-        log.Bounds = new Rectangle(p, h - p - this.S(86), w, this.S(86));
-        int top = tabs.Bottom + this.S(14);
-        foreach (var pg in pages) pg.Bounds = new Rectangle(p, top, w, log.Top - this.S(16) - top);
+        adminBtn.Size = new Size(gearBtn.Left - this.S(8) - p, this.S(40));
+        if (adminBtn.Measure().Width > adminBtn.Width) adminBtn.Text = "Admin";
+        adminBtn.Location = new Point(p, by);
+        tabs.Bounds = new Rectangle(p, top, side, Math.Max(0, by - this.S(12) - top));
+
+        int cx = p + side + this.S(20), cw = w - side - this.S(20);
+        log.Bounds = new Rectangle(cx, h - p - this.S(86), cw, this.S(86));
+        foreach (var pg in pages) pg.Bounds = new Rectangle(cx, top, cw, log.Top - this.S(16) - top);
         if (settingsOpen)
         {
             overlay.Bounds = new Rectangle(Point.Empty, ClientSize);
@@ -189,7 +221,7 @@ public sealed class MainForm : Form
         }
     }
 
-    // --screenshot path [tab] (tab 10 = settings, 11 = auto-clean picker) / --screenshot-dialog path: save a preview image, then close
+    // --screenshot path [tab] (tab 10 = settings, 11 = auto-clean picker, 12 = what's new) / --screenshot-dialog path: save a preview image, then close
     async Task Snap(string path)
     {
         if (Environment.GetEnvironmentVariable("PCTUNEUP_SWITCH_THEME") is { } live) ApplyTheme(Themes.ByName(live));   // tests a live switch
@@ -199,13 +231,20 @@ public sealed class MainForm : Form
             await Task.Delay(600);
             if (shotTab == 10) await settings.CheckForUpdatesAsync();
         }
-        else tabs.Select(shotTab);
+        else
+        {
+            tabs.Select(shotTab);
+            await Task.Delay(300);
+            for (int i = 0; i < 600 && Active.Busy; i++) await Task.Delay(200);   // slow tabs (Big Files) finish first
+        }
         await Task.Delay(300);
         Form target = this;
         Form? dlg = null;
         if (shotDialog)
         {
             dlg = shotTab == 11 ? new AutoCleanPicker { StartPosition = FormStartPosition.Manual }
+                : shotTab == 12 ? new WhatsNewDialog("Updated to " + Updater.CurrentText,
+                    WhatsNew.Lines(await Updater.NotesAsync(Environment.GetEnvironmentVariable("PCTUNEUP_NOTES_TAG") ?? "v0.1.2") ?? "")) { StartPosition = FormStartPosition.Manual }
                 : new ConfirmDialog("Clean 5.2 GB?", "Deletes junk from 10 spots. Anything in use gets skipped.",
                 "The Recycle Bin gets emptied for good. No undo.") { StartPosition = FormStartPosition.Manual };
             dlg.Location = new Point(Left + (Width - dlg.Width) / 2, Top + (Height - dlg.Height) / 2);
@@ -218,6 +257,7 @@ public sealed class MainForm : Form
         using var bmp = new Bitmap(target.Width, target.Height);
         try
         {
+            if (Environment.GetEnvironmentVariable("PCTUNEUP_SHOT_DRAW") != null) throw new InvalidOperationException();   // draw instead of copying the screen
             using var g = Graphics.FromImage(bmp);
             g.CopyFromScreen(target.Location, Point.Empty, target.Size);
         }

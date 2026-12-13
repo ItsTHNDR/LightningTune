@@ -6,6 +6,7 @@ static class Program
 
     /// <summary>One-line note for the log when the window opens (e.g. after an update).</summary>
     public static string? StartNote;
+    public static bool JustUpdated;
 
     [STAThread]
     static int Main(string[] args)
@@ -45,7 +46,33 @@ static class Program
             sb.AppendLine("== Disks ==");
             try { foreach (var d in Disks.List()) sb.AppendLine($"{d.Number} | {d.Name} | {d.Health} | {DiskHealthPage.Describe(d, 0, 0)}"); }
             catch (Exception e) { sb.AppendLine("ERROR " + e.Message); }
+            sb.AppendLine("== Installed apps ==");
+            foreach (var a in InstalledApps.List())
+            {
+                var (file, cmdArgs) = InstalledApps.SplitCommand(a.UninstallCommand);
+                sb.AppendLine($"{a.Name} | {UninstallerPage.Describe(a)} | {Report.Fmt(a.Size)} | {file} :: {cmdArgs}");
+            }
+            sb.AppendLine("== Running apps (gaming mode list) ==");
+            foreach (var r in GamingMode.Running().OrderByDescending(r => r.Ram)) sb.AppendLine($"{r.Name} | {r.Count}x | {Report.Fmt(r.Ram)} | {r.Path}");
             File.WriteAllText(listPath, sb.ToString());
+            return 0;
+        }
+
+        // LightningTune.exe --recycle file : sends one file to the Recycle Bin (dev check)
+        if (args.Length >= 2 && args[0] == "--recycle") return RecycleBin.Send(args[1]) ? 0 : 1;
+
+        // LightningTune.exe --idle 30 : does nothing for N seconds (self-test target for gaming mode)
+        if (args.Length >= 2 && args[0] == "--idle" && int.TryParse(args[1], out var idleSec)) { Thread.Sleep(idleSec * 1000); return 0; }
+
+        // LightningTune.exe --bigfiles D: out.txt : read-only, lists the biggest files on a drive and how long it took
+        if (args.Length >= 3 && args[0] == "--bigfiles")
+        {
+            var sw = System.Diagnostics.Stopwatch.StartNew();
+            long seen = 0;
+            var found = BigFiles.Scan(args[1].TrimEnd('\\') + "\\", n => seen = n);
+            var sb = new System.Text.StringBuilder($"{found.Count} files, looked at {seen:N0} in {sw.Elapsed.TotalSeconds:F1}s\r\n");
+            foreach (var f in found) sb.AppendLine($"{Report.Fmt(f.Size)} | {f.Kind} | {f.Modified:yyyy-MM-dd} | {f.Path}");
+            File.WriteAllText(args[2], sb.ToString());
             return 0;
         }
 
@@ -99,6 +126,7 @@ static class Program
         if (AppSettings.Current.AlwaysAdmin && !Util.IsAdmin && !atStartup && shot == null && Util.RelaunchAsAdmin())
             return 0;
 
+        Program.JustUpdated = args.Length >= 1 && args[0] == "--updated";
         Program.StartNote = args.Length >= 1 && args[0] == "--updated" ? $"Updated to {Updater.CurrentText}"
             : args.Length >= 1 && args[0] == "--update-failed" ? $"Update didn't go through, still on {Updater.CurrentText}" : null;
         PcTuneUp.Theme.Apply(Themes.ByName(Environment.GetEnvironmentVariable("PCTUNEUP_THEME") ?? AppSettings.Current.Theme));   // env var: screenshots only

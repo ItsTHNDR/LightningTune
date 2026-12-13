@@ -48,6 +48,7 @@ public sealed class SettingsPanel : PaintedControl
 
             new HeaderItem("UPDATES"),
             new ActionItem("Check for updates", UpdateText, UpdateButton, UpdateClicked, () => upd is not (Upd.Checking or Upd.Downloading or Upd.Installing)),
+            new ActionItem("What's new", () => $"What changed in {Updater.CurrentText}", () => "Show", () => { if (FindForm() is { } f) _ = WhatsNewDialog.ShowFor(f, false); }),
 
             new HeaderItem("CLEANER"),
             new ActionItem("Your folders", () => "Extra junk folders to clean, like a render cache", () => "Add", () => AddFolder(onFoldersChanged)),

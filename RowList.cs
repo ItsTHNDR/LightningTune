@@ -28,6 +28,10 @@ public sealed class RowList : PaintedControl
     public bool ShowBars { get; set; }
     public string EmptyText { get; set; } = "";
     public event Action<Row>? Toggled;
+    public bool Clickable { get; set; }       // Plain rows that open something (Home tab)
+    public event Action<Row>? Clicked;
+
+    bool Hoverable(Row r) => Enabled && !r.Locked && (Mode != RowMode.Plain || Clickable);
 
     int scroll, hover = -1;
     int RowH => this.S(56);
@@ -58,7 +62,7 @@ public sealed class RowList : PaintedControl
         if (i != hover)
         {
             hover = i;
-            Cursor = i >= 0 && Enabled && !Rows[i].Locked && Mode != RowMode.Plain ? Cursors.Hand : Cursors.Default;
+            Cursor = i >= 0 && Hoverable(Rows[i]) ? Cursors.Hand : Cursors.Default;
             Invalidate();
         }
     }
@@ -68,6 +72,7 @@ public sealed class RowList : PaintedControl
     protected override void OnMouseClick(MouseEventArgs e)
     {
         int i = IndexAt(e.Location);
+        if (i >= 0 && Mode == RowMode.Plain && Clickable && Enabled) { Clicked?.Invoke(Rows[i]); return; }
         if (!Enabled || Mode == RowMode.Plain || i < 0 || Rows[i].Locked || Rows[i].Pending) return;
         Rows[i].Selected = !Rows[i].Selected;
         Toggled?.Invoke(Rows[i]);
@@ -107,9 +112,9 @@ public sealed class RowList : PaintedControl
             var row = Rows[i];
             bool dim = row.Dim || row.Locked;
 
-            if (i == hover && Enabled && !row.Locked && Mode != RowMode.Plain)
+            if (i == hover && Hoverable(row))
                 Theme.FillRound(g, Theme.CardHover, new RectangleF(this.S(6), top + 1, Width - this.S(12), RowH - 2), this.S(10));
-            else if (i > 0 && (i - 1 != hover || Mode == RowMode.Plain))
+            else if (i > 0 && (i - 1 != hover || !Hoverable(Rows[i - 1])))
                 using (var pen = new Pen(Theme.Divider, 1)) g.DrawLine(pen, textX, top, right, top);
 
             if (Mode == RowMode.Plain) { }
@@ -193,22 +198,20 @@ public sealed class TabBar : PaintedControl
     int hover = -1;
     readonly List<Rectangle> rects = [];
 
-    /// <summary>Width all tabs need with the given side padding per tab.</summary>
-    public int NeededWidth(int pad) =>
-        Pages.Sum(p => TextRenderer.MeasureText(p.Title, Theme.Button).Width + pad
-            + (p.Count is { } c ? TextRenderer.MeasureText(c.ToString(), Theme.Small).Width + this.S(18) : 0)) + this.S(6) * Math.Max(0, Pages.Count - 1);
+    int ItemH => this.S(42);
+    int Gap => this.S(4);
+
+    /// <summary>Height the sidebar needs to show every tab.</summary>
+    public int NeededHeight => Pages.Count * (ItemH + Gap);
 
     void Measure()
     {
         rects.Clear();
-        int x = 0, pad = this.S(32);
-        while (pad > this.S(14) && NeededWidth(pad) > Width) pad -= this.S(2);   // squeeze when the window is narrow
-        foreach (var p in Pages)
+        int y = 0;
+        foreach (var _ in Pages)
         {
-            int w = TextRenderer.MeasureText(p.Title, Theme.Button).Width + pad;
-            if (p.Count is { } c) w += TextRenderer.MeasureText(c.ToString(), Theme.Small).Width + this.S(18);
-            rects.Add(new Rectangle(x, 0, w, Height));
-            x += w + this.S(6);
+            rects.Add(new Rectangle(0, y, Width, ItemH));
+            y += ItemH + Gap;
         }
     }
 
@@ -242,20 +245,20 @@ public sealed class TabBar : PaintedControl
             else if (i == hover) Theme.FillRound(g, Theme.Panel, new RectangleF(r.X, r.Y, r.Width, r.Height - 1), this.S(10));
 
             var p = Pages[i];
-            int textW = TextRenderer.MeasureText(p.Title, Theme.Button).Width;
-            var tr = new Rectangle(r.X + this.S(16), r.Y, textW + this.S(4), r.Height);
-            Theme.Text(g, p.Title, Theme.Button, active ? Theme.TextPrimary : Theme.TextSecondary, tr, TextFormatFlags.VerticalCenter);
+            var tr = new Rectangle(r.X + this.S(18), r.Y, r.Width - this.S(18), r.Height);
             if (p.Count is { } c)
             {
                 var cs = c.ToString();
                 int cw = TextRenderer.MeasureText(cs, Theme.Small).Width + this.S(10);
-                var pill = new RectangleF(tr.Right + this.S(4), r.Y + (r.Height - this.S(20)) / 2f, cw, this.S(20));
+                var pill = new RectangleF(r.Right - this.S(12) - cw, r.Y + (r.Height - this.S(20)) / 2f, cw, this.S(20));
                 Theme.FillRound(g, active ? Theme.PillActive : Theme.ButtonBg, pill, this.S(10));
                 Theme.Text(g, cs, Theme.Small, active ? Theme.TextPrimary : Theme.TextSecondary, Rectangle.Round(pill),
                     TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter);
+                tr.Width = (int)pill.X - this.S(6) - tr.X;
             }
+            Theme.Text(g, p.Title, Theme.Button, active ? Theme.TextPrimary : Theme.TextSecondary, tr, TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis);
             if (active)
-                Theme.FillRound(g, Theme.Accent, new RectangleF(r.X + this.S(16), r.Bottom - this.S(4), textW, this.S(3)), this.S(1.5f));
+                Theme.FillRound(g, Theme.Accent, new RectangleF(r.X + this.S(6), r.Y + this.S(11), this.S(3), r.Height - this.S(22)), this.S(1.5f));
         }
     }
 }

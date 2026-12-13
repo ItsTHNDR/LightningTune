@@ -4,6 +4,12 @@ namespace PcTuneUp;
 public abstract class Page : PaintedControl
 {
     public abstract string Title { get; }
+    /// <summary>False = only loads when you open the tab (slow scans like Big Files).</summary>
+    public virtual bool LoadOnStart => true;
+    /// <summary>This tab's line on the Home health score, or null if it doesn't count.</summary>
+    public virtual HealthCheck? CheckHealth() => null;
+    protected bool Ready => Loaded && !Busy;
+    protected virtual int TopHeight => this.S(64);
     public string HeroValue { get; protected set; } = "";
     public string HeroLabel { get; protected set; } = "";
     public string Subtitle { get; protected set; } = "";
@@ -152,7 +158,7 @@ public abstract class Page : PaintedControl
         base.OnLayout(e);
         int w = Width, h = Height, gap = this.S(16);
         int top = 0;
-        if (TopStrip != null) { TopStrip.Bounds = new Rectangle(0, 0, w, this.S(64)); top = TopStrip.Bottom + gap; }
+        if (TopStrip != null) { TopStrip.Bounds = new Rectangle(0, 0, w, TopHeight); top = TopStrip.Bottom + gap; }
         int bh = this.S(40), by = h - bh;
         int x = w;
         for (int i = Buttons.Count - 1; i >= 0; i--)
@@ -222,6 +228,15 @@ public sealed class CleanerPage : Page
         if (items.Count == 0 || items.Any(i => rows[i].Pending)) { HeroValue = "Scanning"; HeroLabel = "checking junk spots..."; return; }
         HeroValue = Report.Fmt(SelectedTotal());
         HeroLabel = $"selected to clean, {Report.Fmt(items.Where(Allowed).Sum(i => i.LastSize))} found";
+    }
+
+    public override HealthCheck? CheckHealth()
+    {
+        {
+            long junk = items.Where(Allowed).Sum(i => i.LastSize);
+            int pen = HealthScore.JunkPenalty(junk);
+            return HealthScore.Level("Junk", pen == 0 ? "Barely any junk" : $"{Report.Fmt(junk)} of junk to clean", pen, Ready);
+        }
     }
 
     /// <summary>Re-detects what's on this PC (new apps, your folders) and rebuilds the rows.</summary>
@@ -364,6 +379,14 @@ public sealed class StartupPage : Page
         RaiseChanged();
     }
 
+    public override HealthCheck? CheckHealth()
+    {
+        {
+            int on = List.Rows.Count(r => r.Selected);
+            return HealthScore.Level("Startup apps", $"{on} app{(on == 1 ? "" : "s")} start with Windows", HealthScore.StartupPenalty(on), Ready);
+        }
+    }
+
     void UpdateHero()
     {
         int on = List.Rows.Count(r => r.Selected);
@@ -417,6 +440,17 @@ public sealed class UpdatesPage : Page
         ("Publisher", (a, b) => string.Compare(((AppUpdate)a.Tag!).Id, ((AppUpdate)b.Tag!).Id, StringComparison.OrdinalIgnoreCase)),
     ];
 
+    string? error;
+
+    public override HealthCheck? CheckHealth()
+    {
+        {
+            int n = List.Rows.Count(r => !r.Dim);
+            if (error != null) return new("App updates", "Couldn't check: " + error, 0, 0, Ready);
+            return HealthScore.Level("App updates", n == 0 ? "All your apps are up to date" : $"{n} app{(n == 1 ? "" : "s")} can be updated", HealthScore.AppUpdatesPenalty(n), Ready);
+        }
+    }
+
     void UpdateHero()
     {
         HeroValue = List.Rows.Count.ToString();
@@ -436,7 +470,7 @@ public sealed class UpdatesPage : Page
         HeroLabel = "checking for updates";
         Status.Text = "Asking winget...";
         RaiseChanged();
-        var (updates, error) = await Task.Run(Winget.ListUpdates);
+        (var updates, error) = await Task.Run(Winget.ListUpdates);
         List.Rows = updates.Select(u => new Row
         {
             Tag = u, Title = u.Name, Sub = u.Id, Right = $"{u.Current}  →  {u.Available}",
@@ -503,6 +537,14 @@ public sealed class ShortcutsPage : Page
         ("Location", (a, b) => string.Compare(a.Right, b.Right, StringComparison.OrdinalIgnoreCase) is var c and not 0 ? c : ByTitle(a, b)),
         ("Name", ByTitle),
     ];
+
+    public override HealthCheck? CheckHealth()
+    {
+        {
+            int n = List.Rows.Count;
+            return HealthScore.Level("Broken shortcuts", n == 0 ? "No broken shortcuts" : $"{n} broken shortcut{(n == 1 ? "" : "s")}", HealthScore.ShortcutPenalty(n), Ready);
+        }
+    }
 
     void UpdateHero()
     {
@@ -585,6 +627,27 @@ public sealed class DiskHealthPage : Page
 
     static string Letters(Row r) => ((DiskInfo)r.Tag!).Letters.FirstOrDefault() ?? "~";
 
+    List<(DiskInfo D, long Free, long Total)> last = [];
+
+    public override HealthCheck? CheckHealth()
+    {
+        {
+            const string name = "Disks";
+            if (last.Count == 0) return new(name, "Couldn't read your disks", 0, 0, Ready);
+            static bool Is(DiskInfo d, string h) => d.Health.Equals(h, StringComparison.OrdinalIgnoreCase);
+            var failing = last.FirstOrDefault(x => !x.D.IsHealthy && !Is(x.D, "Warning") && !Is(x.D, "Unknown") && x.D.Health.Length > 0).D;
+            if (failing != null) return new(name, $"{failing.Name} is failing, back it up now", 30, 2, Ready);
+            var warn = last.FirstOrDefault(x => Is(x.D, "Warning")).D;
+            if (warn != null) return new(name, $"{warn.Name} has a problem, back it up soon", 15, 2, Ready);
+            var low = last.Where(x => x.Total > 0 && x.Free < x.Total * 0.10).SelectMany(x => x.D.Letters).ToList();
+            int pen = Math.Min(10, low.Count * 5) + (last.Any(x => x.D.Errors > 0) ? 10 : 0);
+            string detail = low.Count > 0 ? $"{string.Join(" ", low)} almost full"
+                : last.Any(x => x.D.Errors > 0) ? "A disk has read/write errors"
+                : $"All {last.Count} disk{(last.Count == 1 ? "" : "s")} healthy";
+            return HealthScore.Level(name, detail, pen, Ready);
+        }
+    }
+
     /// <summary>One line about a disk: type, drives on it, space, and the admin-only numbers when we have them.</summary>
     public static string Describe(DiskInfo d, long free, long total)
     {
@@ -614,6 +677,8 @@ public sealed class DiskHealthPage : Page
         foreach (var di in DriveInfo.GetDrives())
             try { if (di.IsReady) space[di.Name.TrimEnd('\\')] = (di.AvailableFreeSpace, di.TotalSize); } catch { }
 
+        last = disks.Select(d => (d, d.Letters.Sum(l => space.TryGetValue(l, out var s) ? s.Free : 0),
+                                     d.Letters.Sum(l => space.TryGetValue(l, out var s) ? s.Total : 0))).ToList();
         List.Rows = disks.Select(d =>
         {
             long free = d.Letters.Sum(l => space.TryGetValue(l, out var s) ? s.Free : 0);
@@ -669,6 +734,17 @@ public sealed class DriverUpdatesPage : Page
         ("Newest", (a, b) => Nullable.Compare(((DriverUpdate)b.Tag!).Date, ((DriverUpdate)a.Tag!).Date)),
     ];
 
+    string? error;
+
+    public override HealthCheck? CheckHealth()
+    {
+        {
+            int n = List.Rows.Count(r => !r.Dim);
+            if (error != null) return new("Driver updates", "Couldn't check Windows Update", 0, 0, Ready);
+            return HealthScore.Level("Driver updates", n == 0 ? "Your drivers are up to date" : $"{n} driver update{(n == 1 ? "" : "s")} available", HealthScore.DriverPenalty(n), Ready);
+        }
+    }
+
     void UpdateHero()
     {
         int n = List.Rows.Count(r => !r.Dim);
@@ -694,7 +770,7 @@ public sealed class DriverUpdatesPage : Page
         Status.Text = "Asking Windows Update...";
         RaiseChanged();
         List<DriverUpdate> found = [];
-        string? error = null;
+        error = null;
         try
         {
             found = await Util.OnSta(Drivers.Search);

@@ -24,6 +24,11 @@ public sealed class AppSettings
     public DateTime? LastAutoClean { get; set; }
     public long LastAutoCleanFreed { get; set; }
     public DateTime? LastSeenAutoClean { get; set; }
+    public string? LastVersionSeen { get; set; }          // for the What's new popup
+    public string? BigFilesDrive { get; set; }
+    public List<string> GamingApps { get; set; } = [];     // exe paths gaming mode closes
+    public bool GamingOn { get; set; }
+    public List<string> GamingClosed { get; set; } = [];   // what it closed, reopened on stop
 
     /// <summary>Old (v0.1.0) saved ticks: a list of names from the fixed list. Read for carry-over only.</summary>
     public List<string>? CleanerTicks { get; set; }

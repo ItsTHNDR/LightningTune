@@ -58,6 +58,18 @@ public static class Updater
         return null;
     }
 
+    /// <summary>Release notes (markdown) of one tag, or null if it can't be read.</summary>
+    public static async Task<string?> NotesAsync(string tag)
+    {
+        try
+        {
+            var json = await http.GetStringAsync($"https://api.github.com/repos/{Repo}/releases/tags/{tag}");
+            using var doc = JsonDocument.Parse(json);
+            return doc.RootElement.TryGetProperty("body", out var b) ? b.GetString() : null;
+        }
+        catch { return null; }
+    }
+
     /// <summary>Returns the newer release, or null if this is the latest.</summary>
     public static async Task<ReleaseInfo?> CheckAsync()
     {

@@ -162,6 +162,31 @@ public sealed class Header : PaintedControl
 public sealed class DriveStrip : PaintedControl
 {
     List<(string Name, long Free, long Total)> drives = [];
+    readonly List<RectangleF> cards = [];
+    int hover = -1;
+
+    /// <summary>Pickable: click a card to choose that drive (Big Files). Selected gets an accent ring.</summary>
+    public bool Pickable { get; init; }
+    public string? Selected { get; set; }
+    public event Action<string>? Picked;
+    public IReadOnlyList<string> Names => drives.Select(d => d.Name).ToList();
+
+    int At(Point p) => cards.FindIndex(c => c.Contains(p));
+
+    protected override void OnMouseMove(MouseEventArgs e)
+    {
+        if (!Pickable) return;
+        int i = At(e.Location);
+        if (i != hover) { hover = i; Cursor = i >= 0 && Enabled ? Cursors.Hand : Cursors.Default; Invalidate(); }
+    }
+
+    protected override void OnMouseLeave(EventArgs e) { hover = -1; Invalidate(); }
+
+    protected override void OnMouseClick(MouseEventArgs e)
+    {
+        int i = At(e.Location);
+        if (Pickable && Enabled && i >= 0) Picked?.Invoke(drives[i].Name);
+    }
 
     public void Reload()
     {
@@ -177,6 +202,7 @@ public sealed class DriveStrip : PaintedControl
     protected override void OnPaint(PaintEventArgs e)
     {
         var g = Prep(e);
+        cards.Clear();
         if (drives.Count == 0) return;
         int gap = this.S(12);
         float w = (Width - gap * (drives.Count - 1)) / (float)drives.Count;
@@ -184,7 +210,15 @@ public sealed class DriveStrip : PaintedControl
         {
             var (name, free, total) = drives[i];
             var r = new RectangleF(i * (w + gap), 0, w, Height - 1);
-            Theme.FillRound(g, Theme.Card, r, this.S(12));
+            cards.Add(r);
+            bool picked = Pickable && string.Equals(name, Selected, StringComparison.OrdinalIgnoreCase);
+            Theme.FillRound(g, i == hover && Enabled ? Theme.CardHover : Theme.Card, r, this.S(12));
+            if (picked)
+            {
+                using var path = Theme.Round(RectangleF.Inflate(r, -1, -1), this.S(11));
+                using var pen = new Pen(Theme.Accent, this.S(2));
+                g.DrawPath(pen, path);
+            }
 
             int pad = this.S(16);
             bool low = total > 0 && free < total * 0.10;

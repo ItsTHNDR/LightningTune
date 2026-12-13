@@ -270,6 +270,78 @@ static class SelfTest
             using (var big = Icon.ExtractIcon(Environment.ProcessPath!, 0, 256))   // the way Explorer reads the exe icon
                 Check(ico != null && big?.Width == 256, "icon: built in, sizes up to 256 px");
 
+            // Big Files: biggest first, game libraries / repos / Windows at the drive top left out
+            var bf = P(root, "bigdrive");
+            void Sized(string dir, string name, int bytes) { Directory.CreateDirectory(dir); File.WriteAllBytes(P(dir, name), new byte[bytes]); }
+            Sized(P(bf, "Videos"), "clip.mp4", 5000);
+            Sized(P(bf, "Downloads"), "setup.exe", 3000);
+            Sized(P(bf, "Downloads"), "tiny.txt", 10);
+            Sized(P(bf, "SteamLibrary", "steamapps", "common", "Game"), "data.pak", 9000);
+            Sized(P(bf, "repo", ".git", "objects"), "pack.pack", 8000);
+            Sized(P(bf, "Windows"), "top.bin", 7000);
+            Sized(P(bf, "Projects", "Windows"), "deep.bin", 4000);
+            var bfFound = BigFiles.Scan(bf, keep: 2, minSize: 1000);
+            var bfAll = BigFiles.Scan(bf, minSize: 1000);
+            Check(bfFound.Select(f => Path.GetFileName(f.Path)).SequenceEqual(["clip.mp4", "deep.bin"]), "big files: biggest first, keeps only the top ones");
+            Check(bfAll.Count == 3 && !bfAll.Any(f => f.Path.Contains("steamapps") || f.Path.Contains(".git") || f.Path.EndsWith("top.bin")),
+                "big files: skips game libraries, git repos and Windows at the drive top");
+            Check(BigFiles.KindOf("a.MKV") == "Video" && BigFiles.KindOf("b.iso") == "Disk image" && BigFiles.KindOf("c.0") == "File" && BigFiles.KindOf("d.pak") == "PAK file",
+                "big files: file kinds");
+            Check(!RecycleBin.Send(P(bf, "missing.bin")), "big files: recycling a missing file reports failure");
+
+            // Uninstaller
+            object? Get(Dictionary<string, object> d, string k) => d.TryGetValue(k, out var v) ? v : null;
+            var appVals = new Dictionary<string, object> { ["DisplayName"] = "Cool App", ["UninstallString"] = "\"C:\\Apps\\Cool\\unins000.exe\" /S", ["EstimatedSize"] = 2048, ["InstallDate"] = "20261201", ["Publisher"] = "Me" };
+            var app = InstalledApps.From(k => Get(appVals, k), Microsoft.Win32.RegistryHive.CurrentUser, Microsoft.Win32.RegistryView.Registry64, "cool");
+            Check(app is { Size: 2097152, Name: "Cool App" } && app.Installed == new DateTime(2026, 12, 1), "uninstaller: reads name, size and install date");
+            bool Hidden(params (string K, object V)[] extra)
+            {
+                var d = new Dictionary<string, object>(appVals);
+                foreach (var (k, v) in extra) d[k] = v;
+                return InstalledApps.From(k => Get(d, k), Microsoft.Win32.RegistryHive.CurrentUser, Microsoft.Win32.RegistryView.Registry64, "x") == null;
+            }
+            Check(Hidden(("SystemComponent", 1)) && Hidden(("ParentKeyName", "Office")) && Hidden(("ReleaseType", "Hotfix"))
+                  && Hidden(("UninstallString", "")) && Hidden(("DisplayName", "Update for Windows (KB5001234)")),
+                "uninstaller: hides system parts, updates and entries with no uninstaller");
+            Check(InstalledApps.SplitCommand("\"C:\\Program Files\\A\\un.exe\" /quiet") == ("C:\\Program Files\\A\\un.exe", "/quiet")
+                  && InstalledApps.SplitCommand("C:\\Program Files\\B App\\uninstall.exe --x") == ("C:\\Program Files\\B App\\uninstall.exe", "--x")
+                  && InstalledApps.SplitCommand("MsiExec.exe /I{ABC-123}") == ("MsiExec.exe", "/X{ABC-123}")
+                  && InstalledApps.SplitCommand("rundll32 shell32.dll,Foo") == ("rundll32", "shell32.dll,Foo"),
+                "uninstaller: splits uninstall commands, MSI repair turns into remove");
+
+            // Gaming mode
+            var winExe = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Windows), "explorer.exe");
+            Check(GamingMode.Listable(@"C:\Games\Tool\tool.exe", "x") && !GamingMode.Listable(winExe, "x")
+                  && !GamingMode.Listable(@"C:\Program Files\WindowsApps\Store.App_1.0\app.exe", "x") && !GamingMode.Listable(@"C:\me.exe", @"C:\me.exe"),
+                "gaming mode: lists normal apps only, never Windows, Store apps or itself");
+            GamingMode.SelfOverride = "none";
+            try
+            {
+                using var idle = System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(Environment.ProcessPath!, "--idle 60") { UseShellExecute = false, CreateNoWindow = true })!;
+                Thread.Sleep(1500);
+                var (closedApps, stillOpen) = GamingMode.Close([Environment.ProcessPath!], waitMs: 300, onlyPid: idle.Id);
+                bool gone = idle.WaitForExit(5000);
+                Check(gone && closedApps.Count == 1 && stillOpen.Count == 0, "gaming mode: closes a picked background app");
+            }
+            finally { GamingMode.SelfOverride = null; }
+            Check(GamingMode.Relaunch([P(root, "nope.exe")]) == 0, "gaming mode: skips apps that are gone when reopening");
+
+            // Health score
+            HealthCheck Hc(int pen, bool ready = true) => new("x", "", pen, pen > 0 ? 1 : 0, ready);
+            Check(HealthScore.Score([Hc(15), Hc(8), Hc(30, ready: false)]) == 77 && HealthScore.Score([Hc(60), Hc(60)]) == 0
+                  && HealthScore.Label(95) == "Great" && HealthScore.Label(80) == "Good" && HealthScore.Label(60) == "Needs a tune-up" && HealthScore.Label(10) == "Needs work",
+                "health: score out of 100, unfinished checks don't count");
+            Check(HealthScore.JunkPenalty(6L << 30) == 15 && HealthScore.JunkPenalty(100L << 20) == 0 && HealthScore.AppUpdatesPenalty(20) == 15
+                  && HealthScore.DriverPenalty(1) == 4 && HealthScore.StartupPenalty(4) == 0, "health: penalties");
+
+            // What's new
+            var wn = WhatsNew.Lines("**Download `LightningTune.exe` and run it.**\r\n\r\n- **Big Files**: finds [big](http://x) stuff.\n- Sort menus.\nThanks");
+            Check(wn.Count == 3 && wn[0] == (true, "Big Files: finds big stuff.") && wn[1] == (true, "Sort menus.") && wn[2] == (false, "Thanks"),
+                "what's new: release notes turned into plain lines");
+            Check(WhatsNew.ShouldShow(null, new Version(0, 1, 4), true) && !WhatsNew.ShouldShow(null, new Version(0, 1, 4), false)
+                  && WhatsNew.ShouldShow("0.1.3", new Version(0, 1, 4), false) && !WhatsNew.ShouldShow("0.1.4", new Version(0, 1, 4), false),
+                "what's new: shows once after an update or a newer version");
+
             // Recycle Bin query (read only)
             var rb = new RecycleBinItem { Name = "rb" };
             long rbSize = rb.Measure();
