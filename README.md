@@ -1,6 +1,6 @@
 # LightningTune
 
-PC cleaner and tune-up (used to be called PC TuneUp). Finds the junk on your PC, shows sizes, deletes only what you tick after you confirm.
+PC cleaner and tune-up. Finds the junk on your PC.
 
 ## Use
 Download `LightningTune.exe` from Releases and run it.
