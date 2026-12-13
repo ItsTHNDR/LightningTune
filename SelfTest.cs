@@ -263,8 +263,8 @@ static class SelfTest
 
             // App icon
             var ico = AppIcon.Get();
-            using (var big = new Icon(typeof(AppIcon).Assembly.GetManifestResourceStream("app.ico")!, 256, 256))
-                Check(ico != null && big.Width == 256, "icon: thunder gauge built in, sizes up to 256 px");
+            using (var big = Icon.ExtractIcon(Environment.ProcessPath!, 0, 256))   // the way Explorer reads the exe icon
+                Check(ico != null && big?.Width == 256, "icon: thunder gauge built in, sizes up to 256 px");
 
             // Recycle Bin query (read only)
             var rb = new RecycleBinItem { Name = "rb" };
