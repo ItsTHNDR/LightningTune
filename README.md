@@ -3,12 +3,12 @@
 PC cleaner and tune-up (used to be called PC TuneUp). Finds the junk on your PC, shows sizes, deletes only what you tick after you confirm.
 
 ## Use
-Download `LightningTune.exe` from Releases and run it. Settings > **Check for updates** keeps it current.
-- **Cleaner**: scan runs on open. Tick items (or Select all), hit **Clean selected**.
-- **Startup**: flip switches to turn startup apps on/off. Same flag Task Manager uses, nothing deleted.
+Download `LightningTune.exe` from Releases and run it.
+- **Cleaner**: scan runs on open.
+- **Startup**: flip switches to turn startup apps on/off.
 - **App Updates**: outdated apps from winget. Tick, hit **Update selected**.
-- **Driver Updates**: driver updates from Windows Update. Tick, hit **Install selected** (needs admin).
-- **Shortcuts**: dead desktop/Start menu shortcuts. Removed ones go to the Recycle Bin.
+- **Driver Updates**: driver updates from Windows Update (needs admin).
+- **Shortcuts**: dead desktop/Start menu shortcuts.
 - **Disk Health**: health, free space, and with admin temperature and wear for each disk.
 
 All-users startup apps and shortcuts need admin.
