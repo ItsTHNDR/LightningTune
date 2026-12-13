@@ -8,7 +8,7 @@ public sealed class SettingsPanel : PaintedControl
     sealed record SwitchItem(string Title, string Desc, Func<bool> Get, Func<bool, bool> Set, Func<bool>? IsEnabled = null) : Item;
     sealed record ChoiceItem(string Title, string[] Options, Func<string> Get, Func<string, bool> Set, Func<bool>? IsEnabled = null) : Item;
     sealed record InfoItem(Func<string> Text) : Item;
-    sealed record ActionItem(string Title, Func<string> Desc, string Button, Action Do) : Item;
+    sealed record ActionItem(string Title, Func<string> Desc, Func<string> Button, Action Do, Func<bool>? IsEnabled = null) : Item;
     sealed record FolderListItem : Item;
 
     readonly List<Item> items;
@@ -39,8 +39,11 @@ public sealed class SettingsPanel : PaintedControl
             new SwitchItem("Auto sort", "Keeps every list in its chosen sort order",
                 () => S.AutoSort, v => { S.AutoSort = v; S.Save(); if (v) onAutoSortChanged(); return true; }),
 
+            new HeaderItem("UPDATES"),
+            new ActionItem("Check for updates", UpdateText, UpdateButton, UpdateClicked, () => upd is not (Upd.Checking or Upd.Downloading or Upd.Installing)),
+
             new HeaderItem("CLEANER"),
-            new ActionItem("Your folders", () => "Extra junk folders to clean, like a render cache", "Add", () => AddFolder(onFoldersChanged)),
+            new ActionItem("Your folders", () => "Extra junk folders to clean, like a render cache", () => "Add", () => AddFolder(onFoldersChanged)),
             new FolderListItem(),
 
             new HeaderItem("AUTO-CLEAN"),
@@ -55,7 +58,7 @@ public sealed class SettingsPanel : PaintedControl
                 v => Reschedule(v, S.AutoCleanTime), () => S.AutoClean),
             new ChoiceItem("Time", ["09:00", "12:00", "18:00", "21:00"], () => S.AutoCleanTime,
                 v => Reschedule(S.AutoCleanFrequency, v), () => S.AutoClean),
-            new ActionItem("Customize", () => pickSummary, "Pick", OpenPicker),
+            new ActionItem("Customize", () => pickSummary, () => "Pick", OpenPicker),
             new InfoItem(ScheduleText),
             new InfoItem(() => S.LastAutoClean is { } t
                 ? $"Last run {t:MMM d, HH:mm}, freed {Report.Fmt(S.LastAutoCleanFreed)}"
@@ -64,6 +67,74 @@ public sealed class SettingsPanel : PaintedControl
     }
 
     bool Fail(string message) { error = message; return false; }
+
+    // ---- Check for updates ----
+    enum Upd { Idle, Checking, Latest, Downloading, Ready, Installing, Failed }
+    Upd upd = Upd.Idle;
+    ReleaseInfo? release;
+    string? downloaded;
+    int downloadPct;
+
+    string UpdateText() => upd switch
+    {
+        Upd.Checking => "Checking for updates...",
+        Upd.Latest => "You have the latest update",
+        Upd.Downloading => $"New update available: {release!.Tag}, downloading {downloadPct}%",
+        Upd.Ready => $"New update available: {release!.Tag}",
+        Upd.Installing => "Updating, the app will restart...",
+        Upd.Failed => "Couldn't check for updates",
+        _ => $"You're on {Updater.CurrentText}",
+    };
+
+    string UpdateButton() => upd switch
+    {
+        Upd.Ready or Upd.Installing => "Update now",
+        Upd.Checking or Upd.Downloading => "...",
+        _ => "Check",
+    };
+
+    void UpdateClicked()
+    {
+        if (upd == Upd.Ready) InstallUpdate();
+        else _ = CheckForUpdatesAsync();
+    }
+
+    /// <summary>Checks GitHub; if there's a newer release it downloads it right away.</summary>
+    public async Task CheckForUpdatesAsync()
+    {
+        if (upd is Upd.Checking or Upd.Downloading or Upd.Installing) return;
+        upd = Upd.Checking;
+        error = null;
+        Invalidate();
+        try
+        {
+            release = await Updater.CheckAsync();
+            if (release == null) { upd = Upd.Latest; Invalidate(); return; }
+            upd = Upd.Downloading;
+            downloadPct = 0;
+            Invalidate();
+            downloaded = await Updater.DownloadAsync(release, new Progress<int>(p => { downloadPct = p; Invalidate(); }));
+            upd = Upd.Ready;
+        }
+        catch (HttpRequestException) { upd = Upd.Failed; Fail("No connection to GitHub, try again later"); }
+        catch (Exception e) when (upd == Upd.Downloading) { upd = Upd.Failed; Fail("Download failed: " + e.Message); }
+        catch (Exception e) { upd = Upd.Failed; Fail(e.Message); }
+        Invalidate();
+    }
+
+    void InstallUpdate()
+    {
+        if (downloaded == null || !File.Exists(downloaded)) { upd = Upd.Idle; _ = CheckForUpdatesAsync(); return; }
+        upd = Upd.Installing;
+        Invalidate();
+        Update();
+        try
+        {
+            Updater.Install(downloaded);
+            FindForm()?.Close();
+        }
+        catch (Exception e) { upd = Upd.Ready; Fail("Couldn't update: " + e.Message); Invalidate(); }
+    }
 
     string pickSummary = "Pick which junk it deletes";
 
@@ -143,6 +214,7 @@ public sealed class SettingsPanel : PaintedControl
     {
         SwitchItem s => s.IsEnabled?.Invoke() ?? true,
         ChoiceItem c => c.IsEnabled?.Invoke() ?? true,
+        ActionItem a => a.IsEnabled?.Invoke() ?? true,
         _ => true,
     };
 
@@ -231,11 +303,13 @@ public sealed class SettingsPanel : PaintedControl
                 case ActionItem a:
                 {
                     var row = new Rectangle(pad - this.S(10), y, w + this.S(20), this.S(62));
-                    int bw = this.S(64), bh = this.S(30);
+                    bool en = CanUse(a);
+                    string label = a.Button();
+                    int bw = Math.Max(this.S(64), TextRenderer.MeasureText(label, Theme.Button).Width + this.S(28)), bh = this.S(30);
                     var btn = new Rectangle(pad + w - bw, y + (row.Height - bh) / 2, bw, bh);
-                    Theme.FillRound(g, hits.Count == hoverHit ? Theme.AccentButtonHover : Theme.AccentButton, btn, this.S(8));
+                    Theme.FillRound(g, !en ? Theme.Hex("#2E2E2E") : hits.Count == hoverHit ? Theme.AccentButtonHover : Theme.AccentButton, btn, this.S(8));
                     hits.Add((btn, a, null));
-                    Theme.Text(g, a.Button, Theme.Button, Color.White, btn, TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter);
+                    Theme.Text(g, label, Theme.Button, en ? Color.White : Theme.TextMuted, btn, TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter);
                     Theme.Text(g, a.Title, Theme.Name, Theme.TextPrimary, new Rectangle(pad, y + this.S(9), w - bw - this.S(12), this.S(22)), TextFormatFlags.VerticalCenter);
                     Theme.Text(g, a.Desc(), Theme.Small, Theme.TextSecondary, new Rectangle(pad, y + this.S(31), w - bw - this.S(12), this.S(20)), TextFormatFlags.VerticalCenter);
                     y += row.Height + this.S(2);

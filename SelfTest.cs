@@ -206,6 +206,30 @@ static class SelfTest
                     $"auto-clean: {freq} task accepted by Task Scheduler");
             Check(AutoCleanTask.Remove(testTask) && !AutoCleanTask.Exists(testTask), "auto-clean: test task removed");
 
+            // Updater (offline parts; the real download is tested with --update-test)
+            Check(Updater.ParseTag("v0.1.9") < Updater.ParseTag("v0.2.0") && Updater.ParseTag("v0.1.10") > Updater.ParseTag("v0.1.9")
+                  && Updater.ParseTag("0.1.1") == new Version(0, 1, 1) && Updater.ParseTag("latest") == null, "updates: version tags compare right");
+            string Rel(string tag, string url, string? digest) =>
+                $$"""{"tag_name":"{{tag}}","assets":[{"name":"notes.txt","size":1,"browser_download_url":"x"},{"name":"PcTuneUp.exe","size":123,"browser_download_url":"{{url}}"{{(digest != null ? $",\"digest\":\"{digest}\"" : "")}}}]}""";
+            var relOk = Updater.Parse(Rel("v0.1.1", $"https://github.com/{Updater.Repo}/releases/download/v0.1.1/PcTuneUp.exe", "sha256:ABC"));
+            Check(relOk != null && relOk.Version == new Version(0, 1, 1) && relOk.Size == 123 && relOk.Sha256 == "abc", "updates: release JSON parsed");
+            Check(Updater.Parse(Rel("v0.1.1", "https://evil.example/PcTuneUp.exe", null)) == null, "updates: download from anywhere but this repo refused");
+            Check(Updater.Parse("""{"tag_name":"v0.1.1","assets":[]}""") == null, "updates: release without the exe ignored");
+
+            var me = Environment.ProcessPath!;
+            string meHash;
+            using (var fs = File.OpenRead(me)) meHash = Convert.ToHexStringLower(System.Security.Cryptography.SHA256.HashData(fs));
+            long meSize = new FileInfo(me).Length;
+            var cur = Updater.Current;
+            Check(Updater.Verify(me, new ReleaseInfo(cur, "t", "u", meSize, meHash)) == null, "updates: matching exe passes the check");
+            Check(Updater.Verify(me, new ReleaseInfo(cur, "t", "u", meSize - 1, meHash)) != null, "updates: wrong size refused");
+            Check(Updater.Verify(me, new ReleaseInfo(cur, "t", "u", meSize, new string('0', 64))) != null, "updates: wrong checksum refused");
+            Check(Updater.Verify(me, new ReleaseInfo(new Version(9, 9, 9), "t", "u", meSize, meHash)) != null, "updates: wrong version refused");
+
+            var script = Updater.HelperScript(4242, @"C:\dl\new.exe", @"C:\Bob's Apps\PcTuneUp.exe");
+            Check(script.Contains("Wait-Process -Id 4242") && script.Contains("'C:\\Bob''s Apps\\PcTuneUp.exe'") && script.Contains("--update-failed"),
+                "updates: helper waits for the app, quotes paths, restarts old version if swap fails");
+
             // Recycle Bin query (read only)
             var rb = new RecycleBinItem { Name = "rb" };
             long rbSize = rb.Measure();

@@ -2,6 +2,9 @@ namespace PcTuneUp;
 
 static class Program
 {
+    /// <summary>One-line note for the log when the window opens (e.g. after an update).</summary>
+    public static string? StartNote;
+
     [STAThread]
     static int Main(string[] args)
     {
@@ -44,6 +47,35 @@ static class Program
         // Scheduled task entry point: cleans the ticked junk quietly, logs to %APPDATA%\PcTuneUp\autoclean.log
         if (args.Length >= 1 && args[0] == "--autoclean") return AutoClean.Run();
 
+        // PcTuneUp.exe --update-now : what the Update now button does, without the window (dev testing)
+        if (args.Length >= 1 && args[0] == "--update-now")
+        {
+            var rel = Updater.CheckAsync().GetAwaiter().GetResult();
+            if (rel == null) return 2;
+            Updater.Install(Updater.DownloadAsync(rel).GetAwaiter().GetResult());
+            return 0;
+        }
+
+        // PcTuneUp.exe --update-test x out.txt : check, download and verify only (installs nothing)
+        if (args.Length >= 3 && args[0] == "--update-test")
+        {
+            var log = new System.Text.StringBuilder($"current {Updater.CurrentText}\n");
+            try
+            {
+                var rel = Updater.CheckAsync().GetAwaiter().GetResult();
+                if (rel == null) log.AppendLine("You have the latest update");
+                else
+                {
+                    log.AppendLine($"New update available: {rel.Tag} ({rel.Size} bytes, sha256 {(rel.Sha256 != null ? "given" : "missing")})");
+                    var file = Updater.DownloadAsync(rel).GetAwaiter().GetResult();
+                    log.AppendLine("downloaded and verified: " + file);
+                }
+            }
+            catch (Exception e) { log.AppendLine("ERROR " + e.Message); }
+            File.WriteAllText(args[2], log.ToString());
+            return 0;
+        }
+
         bool atStartup = args.Length >= 1 && args[0] == "--startup";
         string? shot = Arg("--screenshot") ?? Arg("--screenshot-dialog");
 
@@ -51,6 +83,8 @@ static class Program
         if (AppSettings.Current.AlwaysAdmin && !Util.IsAdmin && !atStartup && shot == null && Util.RelaunchAsAdmin())
             return 0;
 
+        Program.StartNote = args.Length >= 1 && args[0] == "--updated" ? $"Updated to {Updater.CurrentText}"
+            : args.Length >= 1 && args[0] == "--update-failed" ? $"Update didn't go through, still on {Updater.CurrentText}" : null;
         ApplicationConfiguration.Initialize();
         int tab = args.Length >= 3 && int.TryParse(args[2], out var t) ? t : 0;
         Application.Run(new MainForm(shot, tab, Arg("--screenshot-dialog") != null, atStartup));

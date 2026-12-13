@@ -70,6 +70,7 @@ public sealed class MainForm : Form
 
         Shown += async (_, _) =>
         {
+            if (Program.StartNote != null) log.Box.AppendText(Program.StartNote + "\r\n");
             ReportAutoClean();
             await pages[0].EnsureLoadedAsync();
             foreach (var p in pages.Skip(1)) await p.EnsureLoadedAsync();   // fills the tab counts
@@ -172,6 +173,7 @@ public sealed class MainForm : Form
     async Task Snap(string path)
     {
         if (shotTab is 4 or 5) { ToggleSettings(true); await Task.Delay(600); }
+        if (shotTab == 4) await settings.CheckForUpdatesAsync();
         else tabs.Select(shotTab);
         await Task.Delay(300);
         Form target = this;
