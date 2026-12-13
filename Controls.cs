@@ -55,12 +55,12 @@ public sealed class FlatButton : PaintedControl
         Color bg, fg;
         if (Primary)
         {
-            bg = !Enabled ? Theme.Hex("#1F3550") : down ? Theme.AccentButtonDown : hover ? Theme.AccentButtonHover : Theme.AccentButton;
+            bg = !Enabled ? Theme.AccentDisabled : down ? Theme.AccentButtonDown : hover ? Theme.AccentButtonHover : Theme.AccentButton;
             fg = Enabled ? Color.White : Theme.TextMuted;
         }
         else
         {
-            bg = !Enabled ? Theme.Card : down ? Theme.Hex("#242424") : hover ? Theme.Hex("#343434") : Theme.Hex("#2A2A2A");
+            bg = !Enabled ? Theme.Card : down ? Theme.ButtonDown : hover ? Theme.ButtonHover : Theme.ButtonBg;
             fg = Enabled ? Theme.TextPrimary : Theme.TextMuted;
         }
         Theme.FillRound(g, bg, new RectangleF(0, 0, Width - 1, Height - 1), this.S(9));
@@ -234,7 +234,7 @@ public sealed class LogCard : PaintedControl
 
     public LogCard() { Controls.Add(Box); }
 
-    protected override void OnHandleCreated(EventArgs e) { base.OnHandleCreated(e); Theme.DarkScrollbars(Box); }
+    protected override void OnHandleCreated(EventArgs e) { base.OnHandleCreated(e); Theme.Scrollbars(Box); }
 
     protected override void OnLayout(LayoutEventArgs e)
     {

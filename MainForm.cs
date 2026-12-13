@@ -45,7 +45,7 @@ public sealed class MainForm : Form
         gearBtn.Size = gearBtn.Measure();
         gearBtn.Click += (_, _) => ToggleSettings(true);
 
-        settings = new SettingsPanel(() => { foreach (var p in pages) p.Resort(); }, () => _ = pages[0].RefreshAsync()) { Visible = false };
+        settings = new SettingsPanel(() => { foreach (var p in pages) p.Resort(); }, () => _ = pages[0].RefreshAsync(), ApplyTheme) { Visible = false };
         settings.CloseRequested += () => ToggleSettings(false);
         overlay.Click += (_, _) => ToggleSettings(false);
         slide.Tick += (_, _) => SlideStep();
@@ -117,14 +117,7 @@ public sealed class MainForm : Form
             AppSettings.Current.RunOnStartup = AutoStart.IsSet();
             AppSettings.Current.AutoClean = AutoCleanTask.Exists();
             settings.RefreshSummary();
-            // Snapshot of the client area only (Form.DrawToBitmap would include the title bar)
-            var bmp = new Bitmap(ClientSize.Width, ClientSize.Height);
-            using (var g = Graphics.FromImage(bmp)) g.Clear(Theme.Window);
-            foreach (Control c in Controls.Cast<Control>().Reverse())
-                if (c.Visible && c != overlay && c != settings && c.Width > 0 && c.Height > 0)
-                    c.DrawToBitmap(bmp, c.Bounds);
-            overlay.Snapshot?.Dispose();
-            overlay.Snapshot = bmp;
+            TakeSnapshot();
             overlay.Bounds = new Rectangle(Point.Empty, ClientSize);
             overlay.Visible = true;
             overlay.BringToFront();
@@ -134,6 +127,26 @@ public sealed class MainForm : Form
             settings.Invalidate();
         }
         slide.Start();
+    }
+
+    /// <summary>Picture of the window behind the drawer (client area only; Form.DrawToBitmap would include the title bar).</summary>
+    void TakeSnapshot()
+    {
+        var bmp = new Bitmap(ClientSize.Width, ClientSize.Height);
+        using (var g = Graphics.FromImage(bmp)) g.Clear(Theme.Window);
+        foreach (Control c in Controls.Cast<Control>().Reverse())
+            if (c.Visible && c != overlay && c != settings && c.Width > 0 && c.Height > 0)
+                c.DrawToBitmap(bmp, c.Bounds);
+        overlay.Snapshot?.Dispose();
+        overlay.Snapshot = bmp;
+    }
+
+    /// <summary>Switches the whole window to another theme right away.</summary>
+    void ApplyTheme(Palette p)
+    {
+        Theme.Apply(p);
+        Theme.Restyle(this);
+        if (settingsOpen) { TakeSnapshot(); overlay.Invalidate(); }
     }
 
     void SlideStep()
@@ -149,7 +162,7 @@ public sealed class MainForm : Form
         }
     }
 
-    protected override void OnHandleCreated(EventArgs e) { base.OnHandleCreated(e); Theme.DarkTitleBar(Handle); }
+    protected override void OnHandleCreated(EventArgs e) { base.OnHandleCreated(e); Theme.TitleBar(Handle); }
 
     protected override void OnLayout(LayoutEventArgs e)
     {
@@ -178,6 +191,7 @@ public sealed class MainForm : Form
     // --screenshot path [tab] (tab 10 = settings, 11 = auto-clean picker) / --screenshot-dialog path: save a preview image, then close
     async Task Snap(string path)
     {
+        if (Environment.GetEnvironmentVariable("PCTUNEUP_SWITCH_THEME") is { } live) ApplyTheme(Themes.ByName(live));   // tests a live switch
         if (shotTab is 10 or 11)
         {
             ToggleSettings(true);

@@ -35,7 +35,7 @@ public sealed class ConfirmDialog : Form
         KeyDown += (_, e) => { if (e.KeyCode == Keys.Escape) { DialogResult = DialogResult.No; Close(); } };
     }
 
-    protected override void OnHandleCreated(EventArgs e) { base.OnHandleCreated(e); Theme.DarkTitleBar(Handle); }
+    protected override void OnHandleCreated(EventArgs e) { base.OnHandleCreated(e); Theme.TitleBar(Handle); }
 
     protected override void OnPaint(PaintEventArgs e)
     {

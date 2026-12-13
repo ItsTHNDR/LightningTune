@@ -135,9 +135,9 @@ static class SelfTest
 
             // Settings save/load
             var settingsPath = P(root, "settings.json");
-            new AppSettings { AutoSort = false, AutoCleanFrequency = "Monthly", CleanerChoices = { ["Temp files"] = false }, CustomFolders = [@"D:\x"], Sorts = { ["Startup"] = "Name" } }.Save(settingsPath);
+            new AppSettings { AutoSort = false, Theme = "Forest", AutoCleanFrequency = "Monthly", CleanerChoices = { ["Temp files"] = false }, CustomFolders = [@"D:\x"], Sorts = { ["Startup"] = "Name" } }.Save(settingsPath);
             var loaded = AppSettings.Load(settingsPath);
-            Check(!loaded.AutoSort && loaded.AutoCleanFrequency == "Monthly" && loaded.CleanerChoices["Temp files"] == false
+            Check(!loaded.AutoSort && loaded.Theme == "Forest" && loaded.AutoCleanFrequency == "Monthly" && loaded.CleanerChoices["Temp files"] == false
                   && loaded.CustomFolders.SequenceEqual([@"D:\x"]) && loaded.Sorts["Startup"] == "Name", "settings: save and load round trip");
 
             // The junk list is built per PC
@@ -248,6 +248,18 @@ static class SelfTest
             Check(Drivers.PrettyClass("Display") == "Graphics" && Drivers.PrettyClass("MEDIA") == "Sound" && Drivers.PrettyClass("OtherHardware") == "Other hardware", "drivers: device types readable");
             var instMap = Drivers.ParseInstalled("""[{"DeviceName":"Intel(R) Wireless Bluetooth(R)","DriverVersion":"24.80.0.2"},{"DeviceName":"Intel(R) Wireless Bluetooth(R)","DriverVersion":"1.0"}]""");
             Check(instMap["intel(r) wireless bluetooth(r)"] == "24.80.0.2", "drivers: installed version matched by device name");
+
+            // Themes
+            bool allParse = true;
+            foreach (var pal in Themes.All)
+                foreach (var prop in typeof(Palette).GetProperties().Where(pp => pp.PropertyType == typeof(string) && pp.Name != "Name"))
+                    try { Theme.Hex((string)prop.GetValue(pal)!); } catch { allParse = false; }
+            Check(allParse && Themes.All.Select(pp => pp.Name).Distinct().Count() == Themes.All.Length, $"themes: {Themes.All.Length} themes, every color valid");
+            Check(Themes.ByName("light") == Themes.Light && Themes.ByName("nope") == Themes.Dark && Themes.ByName(null) == Themes.Dark, "themes: picked by name, unknown falls back to Dark");
+            Theme.Apply(Themes.Light);
+            bool lightOk = Theme.Window == Theme.Hex("#F3F3F3") && !Theme.Current.Dark;
+            Theme.Apply(Themes.Dark);
+            Check(lightOk && Theme.Window == Theme.Hex("#141414"), "themes: switching changes the colors and back");
 
             // Recycle Bin query (read only)
             var rb = new RecycleBinItem { Name = "rb" };

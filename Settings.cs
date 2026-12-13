@@ -15,6 +15,7 @@ public sealed class AppSettings
     public bool AutoClean { get; set; }
     public string AutoCleanFrequency { get; set; } = "Weekly";   // Daily, Weekly, Monthly
     public string AutoCleanTime { get; set; } = "12:00";
+    public string Theme { get; set; } = "Dark";
     public bool AutoCleanRecycleBin { get; set; }
     /// <summary>Cleaner tick per item id; missing = the item's default.</summary>
     public Dictionary<string, bool> CleanerChoices { get; set; } = [];

@@ -96,6 +96,7 @@ static class Program
 
         Program.StartNote = args.Length >= 1 && args[0] == "--updated" ? $"Updated to {Updater.CurrentText}"
             : args.Length >= 1 && args[0] == "--update-failed" ? $"Update didn't go through, still on {Updater.CurrentText}" : null;
+        PcTuneUp.Theme.Apply(Themes.ByName(Environment.GetEnvironmentVariable("PCTUNEUP_THEME") ?? AppSettings.Current.Theme));   // env var: screenshots only
         ApplicationConfiguration.Initialize();
         int tab = args.Length >= 3 && int.TryParse(args[2], out var t) ? t : 0;
         Application.Run(new MainForm(shot, tab, Arg("--screenshot-dialog") != null, atStartup));

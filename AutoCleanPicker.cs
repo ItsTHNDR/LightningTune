@@ -84,7 +84,7 @@ public sealed class AutoCleanPicker : Form
         }
     }
 
-    protected override void OnHandleCreated(EventArgs e) { base.OnHandleCreated(e); Theme.DarkTitleBar(Handle); }
+    protected override void OnHandleCreated(EventArgs e) { base.OnHandleCreated(e); Theme.TitleBar(Handle); }
 
     protected override void OnPaint(PaintEventArgs e)
     {

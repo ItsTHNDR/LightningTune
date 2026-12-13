@@ -134,7 +134,7 @@ public sealed class RowList : PaintedControl
                 var bar = new RectangleF(rightEdge - rightW - this.S(16) - barW, top + RowH / 2f - this.S(4), barW, this.S(8));
                 Theme.FillRound(g, Theme.Track, bar, this.S(4));
                 if (!row.Pending && row.Bar > 0)
-                    Theme.FillRound(g, row.BarColor ?? (row.Selected && !row.Dim ? Theme.Accent : Theme.Hex("#5A5A5A")),
+                    Theme.FillRound(g, row.BarColor ?? (row.Selected && !row.Dim ? Theme.Accent : Theme.BarIdle),
                         new RectangleF(bar.X, bar.Y, Math.Max(bar.Height, barW * row.Bar), bar.Height), this.S(4));
             }
             var rightText = row.Pending ? "..." : row.Right;
@@ -147,7 +147,7 @@ public sealed class RowList : PaintedControl
             int content = Rows.Count * RowH + Pad * 2;
             float th = Math.Max(this.S(30), Height * (float)Height / content);
             float ty = (Height - th) * scroll / MaxScroll;
-            Theme.FillRound(g, Theme.Hex("#3C3C3C"), new RectangleF(Width - this.S(9), ty + this.S(6), this.S(4), th - this.S(12)), this.S(2));
+            Theme.FillRound(g, Theme.Thumb, new RectangleF(Width - this.S(9), ty + this.S(6), this.S(4), th - this.S(12)), this.S(2));
         }
         g.ResetClip();
     }
@@ -157,7 +157,7 @@ public sealed class RowList : PaintedControl
         float cb = cr.Width;
         if (row.Selected)
         {
-            Theme.FillRound(g, row.Locked ? Theme.Hex("#3A4A5E") : Theme.Accent, cr, this.S(6));
+            Theme.FillRound(g, row.Locked ? Theme.AccentMuted : Theme.Accent, cr, this.S(6));
             using var pen = new Pen(Color.White, this.S(2.2f)) { StartCap = LineCap.Round, EndCap = LineCap.Round, LineJoin = LineJoin.Round };
             g.DrawLines(pen, [
                 new PointF(cr.X + cb * 0.26f, cr.Y + cb * 0.52f),
@@ -167,7 +167,7 @@ public sealed class RowList : PaintedControl
         else
         {
             using var path = Theme.Round(new RectangleF(cr.X + 0.75f, cr.Y + 0.75f, cb - 1.5f, cb - 1.5f), this.S(6));
-            using var pen = new Pen(Theme.Hex(row.Locked ? "#3A3A3A" : "#5A5A5A"), this.S(1.5f));
+            using var pen = new Pen(row.Locked ? Theme.CheckBorderLocked : Theme.CheckBorder, this.S(1.5f));
             g.DrawPath(pen, path);
         }
     }
@@ -175,11 +175,11 @@ public sealed class RowList : PaintedControl
     void DrawSwitch(Graphics g, Row row, RectangleF r)
     {
         var on = row.Selected;
-        var track = row.Locked ? (on ? Theme.Hex("#2B4566") : Theme.Hex("#333333")) : on ? Theme.Accent : Theme.Hex("#4A4A4A");
+        var track = row.Locked ? (on ? Theme.AccentMuted : Theme.Track) : on ? Theme.Accent : Theme.SwitchOff;
         Theme.FillRound(g, track, r, r.Height / 2);
         float k = r.Height - this.S(6);
         float kx = on ? r.Right - this.S(3) - k : r.X + this.S(3);
-        using var b = new SolidBrush(row.Locked ? Theme.Hex("#9A9A9A") : Color.White);
+        using var b = new SolidBrush(row.Locked ? Theme.KnobMuted : Color.White);
         g.FillEllipse(b, kx, r.Y + this.S(3), k, k);
     }
 }
@@ -239,7 +239,7 @@ public sealed class TabBar : PaintedControl
             var r = rects[i];
             bool active = i == Active;
             if (active) Theme.FillRound(g, Theme.Card, new RectangleF(r.X, r.Y, r.Width, r.Height - 1), this.S(10));
-            else if (i == hover) Theme.FillRound(g, Theme.Hex("#1A1A1A"), new RectangleF(r.X, r.Y, r.Width, r.Height - 1), this.S(10));
+            else if (i == hover) Theme.FillRound(g, Theme.Panel, new RectangleF(r.X, r.Y, r.Width, r.Height - 1), this.S(10));
 
             var p = Pages[i];
             int textW = TextRenderer.MeasureText(p.Title, Theme.Button).Width;
@@ -250,7 +250,7 @@ public sealed class TabBar : PaintedControl
                 var cs = c.ToString();
                 int cw = TextRenderer.MeasureText(cs, Theme.Small).Width + this.S(10);
                 var pill = new RectangleF(tr.Right + this.S(4), r.Y + (r.Height - this.S(20)) / 2f, cw, this.S(20));
-                Theme.FillRound(g, active ? Theme.Hex("#333333") : Theme.Hex("#262626"), pill, this.S(10));
+                Theme.FillRound(g, active ? Theme.PillActive : Theme.ButtonBg, pill, this.S(10));
                 Theme.Text(g, cs, Theme.Small, active ? Theme.TextPrimary : Theme.TextSecondary, Rectangle.Round(pill),
                     TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter);
             }

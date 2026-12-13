@@ -10,6 +10,7 @@ public sealed class SettingsPanel : PaintedControl
     sealed record InfoItem(Func<string> Text) : Item;
     sealed record ActionItem(string Title, Func<string> Desc, Func<string> Button, Action Do, Func<bool>? IsEnabled = null) : Item;
     sealed record FolderListItem : Item;
+    sealed record ThemeItem : Item;
 
     readonly List<Item> items;
     readonly List<(Rectangle Rect, Item? Item, string? Option)> hits = [];
@@ -22,9 +23,12 @@ public sealed class SettingsPanel : PaintedControl
     int scroll, contentHeight;
     readonly Action foldersChanged;
 
-    public SettingsPanel(Action onAutoSortChanged, Action onFoldersChanged)
+    readonly Action<Palette> themeChanged;
+
+    public SettingsPanel(Action onAutoSortChanged, Action onFoldersChanged, Action<Palette> onThemeChanged)
     {
         foldersChanged = onFoldersChanged;
+        themeChanged = onThemeChanged;
         items =
         [
             new HeaderItem("GENERAL"),
@@ -38,6 +42,9 @@ public sealed class SettingsPanel : PaintedControl
                 }),
             new SwitchItem("Auto sort", "Keeps every list in its chosen sort order",
                 () => S.AutoSort, v => { S.AutoSort = v; S.Save(); if (v) onAutoSortChanged(); return true; }),
+
+            new HeaderItem("APPEARANCE"),
+            new ThemeItem(),
 
             new HeaderItem("UPDATES"),
             new ActionItem("Check for updates", UpdateText, UpdateButton, UpdateClicked, () => upd is not (Upd.Checking or Upd.Downloading or Upd.Installing)),
@@ -165,6 +172,14 @@ public sealed class SettingsPanel : PaintedControl
         changed();
     }
 
+    void SetTheme(string name)
+    {
+        var p = Themes.ByName(name);
+        S.Theme = p.Name;
+        S.Save();
+        themeChanged(p);
+    }
+
     void RemoveFolder(string path)
     {
         S.CustomFolders.RemoveAll(p => p.Equals(path, StringComparison.OrdinalIgnoreCase));
@@ -228,6 +243,7 @@ public sealed class SettingsPanel : PaintedControl
         UseWaitCursor = true;
         if (hit.Item is ActionItem a) a.Do();
         else if (hit.Item is FolderListItem && hit.Option != null) RemoveFolder(hit.Option);
+        else if (hit.Item is ThemeItem && hit.Option != null && hit.Option != Theme.Current.Name) SetTheme(hit.Option);
         else if (hit.Item is SwitchItem s) s.Set(!s.Get());
         else if (hit.Item is ChoiceItem c && hit.Option != null && hit.Option != c.Get() && !c.Set(hit.Option))
             error ??= "Couldn't update the schedule";
@@ -238,7 +254,7 @@ public sealed class SettingsPanel : PaintedControl
     protected override void OnPaint(PaintEventArgs e)
     {
         var g = Prep(e);
-        g.Clear(Theme.Hex("#1A1A1A"));
+        g.Clear(Theme.Panel);
         using (var pen = new Pen(Theme.Divider)) g.DrawLine(pen, 0, 0, 0, Height);
         hits.Clear();
 
@@ -270,9 +286,9 @@ public sealed class SettingsPanel : PaintedControl
                     Theme.Text(g, s.Title, Theme.Name, en ? Theme.TextPrimary : Theme.TextMuted, new Rectangle(pad, y + this.S(9), w - sw - this.S(12), this.S(22)), TextFormatFlags.VerticalCenter);
                     Theme.Text(g, s.Desc, Theme.Small, en ? Theme.TextSecondary : Theme.TextMuted, new Rectangle(pad, y + this.S(31), w - sw - this.S(12), this.S(20)), TextFormatFlags.VerticalCenter);
                     var track = new RectangleF(pad + w - sw, y + (row.Height - sh) / 2f, sw, sh);
-                    Theme.FillRound(g, !en ? Theme.Hex("#2E2E2E") : on ? Theme.Accent : Theme.Hex("#4A4A4A"), track, sh / 2f);
+                    Theme.FillRound(g, !en ? Theme.Track : on ? Theme.Accent : Theme.SwitchOff, track, sh / 2f);
                     float k = sh - this.S(6);
-                    using (var b = new SolidBrush(en ? Color.White : Theme.Hex("#777777")))
+                    using (var b = new SolidBrush(en ? Color.White : Theme.KnobMuted))
                         g.FillEllipse(b, on ? track.Right - this.S(3) - k : track.X + this.S(3), track.Y + this.S(3), k, k);
                     y += row.Height + this.S(2);
                     break;
@@ -283,15 +299,15 @@ public sealed class SettingsPanel : PaintedControl
                     bool en = CanUse(c);
                     Theme.Text(g, c.Title, Theme.Name, en ? Theme.TextPrimary : Theme.TextMuted, new Rectangle(pad, y + this.S(6), w, this.S(22)), TextFormatFlags.VerticalCenter);
                     var seg = new RectangleF(pad, y + this.S(32), w, this.S(36));
-                    Theme.FillRound(g, Theme.Hex("#242424"), seg, this.S(9));
+                    Theme.FillRound(g, Theme.Field, seg, this.S(9));
                     float ow = (seg.Width - this.S(6)) / c.Options.Length;
                     for (int i = 0; i < c.Options.Length; i++)
                     {
                         var opt = c.Options[i];
                         var r = new RectangleF(seg.X + this.S(3) + i * ow, seg.Y + this.S(3), ow, seg.Height - this.S(6));
                         bool sel = opt == c.Get();
-                        if (sel) Theme.FillRound(g, en ? Theme.AccentButton : Theme.Hex("#333333"), r, this.S(7));
-                        else if (hits.Count == hoverHit && en) Theme.FillRound(g, Theme.Hex("#2E2E2E"), r, this.S(7));
+                        if (sel) Theme.FillRound(g, en ? Theme.AccentButton : Theme.PillActive, r, this.S(7));
+                        else if (hits.Count == hoverHit && en) Theme.FillRound(g, Theme.Track, r, this.S(7));
                         hits.Add((Rectangle.Round(r), c, opt));
                         Theme.Text(g, opt, Theme.Body, sel && en ? Color.White : en ? Theme.TextSecondary : Theme.TextMuted, Rectangle.Round(r),
                             TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter);
@@ -307,12 +323,41 @@ public sealed class SettingsPanel : PaintedControl
                     string label = a.Button();
                     int bw = Math.Max(this.S(64), TextRenderer.MeasureText(label, Theme.Button).Width + this.S(28)), bh = this.S(30);
                     var btn = new Rectangle(pad + w - bw, y + (row.Height - bh) / 2, bw, bh);
-                    Theme.FillRound(g, !en ? Theme.Hex("#2E2E2E") : hits.Count == hoverHit ? Theme.AccentButtonHover : Theme.AccentButton, btn, this.S(8));
+                    Theme.FillRound(g, !en ? Theme.Track : hits.Count == hoverHit ? Theme.AccentButtonHover : Theme.AccentButton, btn, this.S(8));
                     hits.Add((btn, a, null));
                     Theme.Text(g, label, Theme.Button, en ? Color.White : Theme.TextMuted, btn, TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter);
                     Theme.Text(g, a.Title, Theme.Name, Theme.TextPrimary, new Rectangle(pad, y + this.S(9), w - bw - this.S(12), this.S(22)), TextFormatFlags.VerticalCenter);
                     Theme.Text(g, a.Desc(), Theme.Small, Theme.TextSecondary, new Rectangle(pad, y + this.S(31), w - bw - this.S(12), this.S(20)), TextFormatFlags.VerticalCenter);
                     y += row.Height + this.S(2);
+                    break;
+                }
+
+                case ThemeItem:
+                {
+                    int n = Themes.All.Length, gap = this.S(10);
+                    float sw = (w - gap * (n - 1)) / (float)n;
+                    int sh = this.S(52);
+                    for (int i = 0; i < n; i++)
+                    {
+                        var p = Themes.All[i];
+                        bool sel = p.Name == Theme.Current.Name;
+                        var r = new RectangleF(pad + i * (sw + gap), y + this.S(4), sw, sh);
+                        var hit = Rectangle.Round(new RectangleF(r.X, r.Y, r.Width, sh + this.S(26)));
+                        bool hov = hits.Count == hoverHit;
+                        hits.Add((hit, item, p.Name));
+                        if (sel || hov)
+                            Theme.FillRound(g, sel ? Theme.Accent : Theme.SwitchOff, RectangleF.Inflate(r, this.S(2.5f), this.S(2.5f)), this.S(11));
+                        Theme.FillRound(g, Theme.Hex(p.Window), r, this.S(9));
+                        // mini window: a card with a title line, a bar and an accent button
+                        var card = new RectangleF(r.X + this.S(7), r.Y + this.S(8), r.Width - this.S(14), r.Height - this.S(16));
+                        Theme.FillRound(g, Theme.Hex(p.Card), card, this.S(5));
+                        Theme.FillRound(g, Theme.Hex(p.TextSecondary), new RectangleF(card.X + this.S(6), card.Y + this.S(7), card.Width * 0.45f, this.S(4)), this.S(2));
+                        Theme.FillRound(g, Theme.Hex(p.Accent), new RectangleF(card.X + this.S(6), card.Y + this.S(16), card.Width * 0.6f, this.S(4)), this.S(2));
+                        Theme.FillRound(g, Theme.Hex(p.AccentButton), new RectangleF(card.Right - this.S(18), card.Bottom - this.S(11), this.S(12), this.S(6)), this.S(3));
+                        Theme.Text(g, p.Name, Theme.Small, sel ? Theme.TextPrimary : Theme.TextSecondary,
+                            new Rectangle((int)r.X - this.S(4), (int)r.Bottom + this.S(4), (int)r.Width + this.S(8), this.S(20)), TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter);
+                    }
+                    y += sh + this.S(36);
                     break;
                 }
 
@@ -325,7 +370,7 @@ public sealed class SettingsPanel : PaintedControl
                     foreach (var path in S.CustomFolders.ToList())
                     {
                         var row = new Rectangle(pad, y, w, this.S(38));
-                        Theme.FillRound(g, Theme.Hex("#242424"), row, this.S(8));
+                        Theme.FillRound(g, Theme.Field, row, this.S(8));
                         var x = new Rectangle(row.Right - this.S(34), row.Y + this.S(4), this.S(30), this.S(30));
                         if (hits.Count == hoverHit) Theme.FillRound(g, Theme.CardHover, x, this.S(7));
                         hits.Add((x, item, path));
@@ -357,7 +402,7 @@ public sealed class SettingsPanel : PaintedControl
         contentHeight = y + scroll;
 
         var foot = new Rectangle(0, Height - this.S(60), Width, this.S(60));
-        using (var fb = new SolidBrush(Theme.Hex("#1A1A1A"))) g.FillRectangle(fb, foot.X + 1, foot.Y, foot.Width, foot.Height);
+        using (var fb = new SolidBrush(Theme.Panel)) g.FillRectangle(fb, foot.X + 1, foot.Y, foot.Width, foot.Height);
         Theme.Text(g, "Settings save automatically", Theme.Small, Theme.TextMuted,
             new Rectangle(pad, Height - this.S(44), w, this.S(20)), TextFormatFlags.VerticalCenter);
     }
