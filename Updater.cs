@@ -14,7 +14,7 @@ public sealed record ReleaseInfo(Version Version, string Tag, string Url, long S
 /// </summary>
 public static class Updater
 {
-    public const string Repo = "ItsTHNDR/PcTuneUp";
+    public const string Repo = "ItsTHNDR/LightningTune", OldRepo = "ItsTHNDR/PcTuneUp";   // repo was renamed in v0.1.3
     // The app was called PC TuneUp up to v0.1.1. Releases carry the exe under both names so old copies still update.
     public const string AssetName = "LightningTune.exe", OldAssetName = "PcTuneUp.exe";
     static readonly HttpClient http = MakeClient();
@@ -51,7 +51,7 @@ public static class Updater
         foreach (var a in assets.Where(a => Named(a, AssetName)).Concat(assets.Where(a => Named(a, OldAssetName))))
         {
             var url = a.GetProperty("browser_download_url").GetString() ?? "";
-            if (!url.StartsWith($"https://github.com/{Repo}/releases/download/", StringComparison.OrdinalIgnoreCase)) return null;
+            if (!new[] { Repo, OldRepo }.Any(r => url.StartsWith($"https://github.com/{r}/releases/download/", StringComparison.OrdinalIgnoreCase))) return null;
             string? sha = a.TryGetProperty("digest", out var d) && d.GetString() is { } s && s.StartsWith("sha256:") ? s[7..].ToLowerInvariant() : null;
             return new ReleaseInfo(ver, tag, url, a.GetProperty("size").GetInt64(), sha);
         }

@@ -218,6 +218,7 @@ static class SelfTest
             var relBase = $"https://github.com/{Updater.Repo}/releases/download/v0.1.2/";
             var both = Updater.Parse($$"""{"tag_name":"v0.1.2","assets":[{"name":"PcTuneUp.exe","size":1,"browser_download_url":"{{relBase}}PcTuneUp.exe"},{"name":"LightningTune.exe","size":2,"browser_download_url":"{{relBase}}LightningTune.exe"}]}""");
             Check(both?.Url.EndsWith("LightningTune.exe") == true && relOk?.Url.EndsWith("PcTuneUp.exe") == true, "updates: picks LightningTune.exe, still takes the old PcTuneUp.exe name");
+            Check(Updater.Parse(Rel("v0.1.3", $"https://github.com/{Updater.OldRepo}/releases/download/v0.1.3/PcTuneUp.exe", null)) != null && Updater.Repo.EndsWith("/LightningTune"), "updates: new repo name, links from the old name still trusted");
 
             var me = Environment.ProcessPath!;
             string meHash;
