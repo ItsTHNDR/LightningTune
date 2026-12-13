@@ -20,6 +20,7 @@ public static class Theme
     public static readonly Color AccentButtonDown = Hex("#1B64BE");
     public static readonly Color Good = Hex("#0AAC23");
     public static readonly Color Warning = Hex("#FBB315");
+    public static readonly Color Critical = Hex("#E5484D");
 
     static readonly string Family = Pick("Segoe UI Variable Display", "Segoe UI");
     static readonly string FamilyText = Pick("Segoe UI Variable Text", "Segoe UI");

@@ -173,7 +173,6 @@ public abstract class Page : PaintedControl
 public sealed class CleanerPage : Page
 {
     List<JunkItem> items = [];
-    readonly DriveStrip drives = new();
     readonly Dictionary<JunkItem, Row> rows = [];
     bool building, rescanQueued;
 
@@ -181,7 +180,6 @@ public sealed class CleanerPage : Page
 
     public CleanerPage()
     {
-        SetTop(drives);
         List.ShowBars = true;
         List.EmptyText = "Finding junk on this PC...";
         AddSelectAll();
@@ -276,7 +274,6 @@ public sealed class CleanerPage : Page
         Rebuild();
         UpdateHero();
         RaiseChanged();
-        drives.Reload();
         foreach (var it in items)
         {
             Status.Text = $"Scanning {it.Name}...";
@@ -400,7 +397,7 @@ public sealed class StartupPage : Page
 
 public sealed class UpdatesPage : Page
 {
-    public override string Title => "Updates";
+    public override string Title => "App Updates";
 
     public UpdatesPage()
     {
@@ -557,6 +554,221 @@ public sealed class ShortcutsPage : Page
         SetBusy(false);
         await RefreshAsync();
         Badge = ok > 0 ? $"Removed {ok} shortcut{(ok == 1 ? "" : "s")}" : null;
+        RaiseChanged();
+    }
+}
+
+public sealed class DiskHealthPage : Page
+{
+    readonly DriveStrip drives = new();
+    public override string Title => "Disk Health";
+
+    public DiskHealthPage()
+    {
+        SetTop(drives);
+        List.Mode = RowMode.Plain;
+        List.ShowBars = true;
+        List.EmptyText = "Reading your disks...";
+        AddSort();
+        AddButton("Recheck", false, RefreshAsync);
+        Subtitle = Util.IsAdmin ? "Your disks, health from Windows" : "Your disks. Run as admin to see temperature and wear";
+        HeroValue = "...";
+        HeroLabel = "checking disks";
+    }
+
+    protected override List<(string, Comparison<Row>)> SortOptions =>
+    [
+        ("Drive letter", (a, b) => string.Compare(Letters(a), Letters(b), StringComparison.OrdinalIgnoreCase) is var c and not 0 ? c : ByTitle(a, b)),
+        ("Name", ByTitle),
+        ("Problems first", (a, b) => ((DiskInfo)a.Tag!).IsHealthy.CompareTo(((DiskInfo)b.Tag!).IsHealthy) is var c and not 0 ? c : ByTitle(a, b)),
+    ];
+
+    static string Letters(Row r) => ((DiskInfo)r.Tag!).Letters.FirstOrDefault() ?? "~";
+
+    /// <summary>One line about a disk: type, drives on it, space, and the admin-only numbers when we have them.</summary>
+    public static string Describe(DiskInfo d, long free, long total)
+    {
+        var bits = new List<string>();
+        string type = string.Join(" ", new[] { d.Media is "SSD" or "HDD" ? d.Media : "", d.Bus is "Unknown" ? "" : d.Bus }.Where(s => s.Length > 0));
+        if (type.Length > 0) bits.Add(type);
+        if (d.Letters.Count > 0) bits.Add(string.Join(" ", d.Letters));
+        bits.Add(total > 0 ? $"{Report.Fmt(free)} free of {Report.Fmt(total)}" : Report.Fmt(d.Size));
+        if (d.Temp is { } t) bits.Add($"{t}°C");
+        if (d.Wear is { } w && d.Media == "SSD") bits.Add($"{w}% worn");
+        if (d.Hours is { } h) bits.Add($"{h:N0} h on");
+        return string.Join("  ·  ", bits);
+    }
+
+    public override async Task RefreshAsync()
+    {
+        SetBusy(true);
+        Status.Text = "Reading disk health...";
+        drives.Reload();
+        RaiseChanged();
+        List<DiskInfo> disks;
+        string? error = null;
+        try { disks = await Task.Run(Disks.List); }
+        catch (Exception e) { disks = []; error = "Couldn't read disk health: " + e.Message; }
+
+        var space = new Dictionary<string, (long Free, long Total)>(StringComparer.OrdinalIgnoreCase);
+        foreach (var di in DriveInfo.GetDrives())
+            try { if (di.IsReady) space[di.Name.TrimEnd('\\')] = (di.AvailableFreeSpace, di.TotalSize); } catch { }
+
+        List.Rows = disks.Select(d =>
+        {
+            long free = d.Letters.Sum(l => space.TryGetValue(l, out var s) ? s.Free : 0);
+            long total = d.Letters.Sum(l => space.TryGetValue(l, out var s) ? s.Total : 0);
+            bool warn = d.Health.Equals("Warning", StringComparison.OrdinalIgnoreCase);
+            bool bad = !d.IsHealthy && !warn && !d.Health.Equals("Unknown", StringComparison.OrdinalIgnoreCase) && d.Health.Length > 0;
+            bool low = total > 0 && free < total * 0.10;
+            return new Row
+            {
+                Tag = d, Title = d.Name.Length > 0 ? d.Name : $"Disk {d.Number}", Sub = Describe(d, free, total), Selected = true,
+                Right = d.Health.Length > 0 ? d.Health : "Unknown",
+                RightColor = d.IsHealthy ? Theme.Good : warn ? Theme.Warning : bad ? Theme.Critical : Theme.TextSecondary,
+                Bar = total > 0 ? (float)(total - free) / total : 0,
+                BarColor = low ? Theme.Warning : null,
+                Warn = bad ? "Windows says this disk is failing, back it up now"
+                    : warn ? "Windows sees a problem with this disk, back it up soon"
+                    : d.Errors > 0 ? $"{d.Errors} unfixable read/write errors, keep an eye on it"
+                    : low ? $"Almost full, {Report.Fmt(free)} free of {Report.Fmt(total)}" : null,
+            };
+        }).ToList();
+        List.EmptyText = error ?? "No disks found";
+        Status.Text = error ?? "";
+        int healthy = disks.Count(d => d.IsHealthy);
+        HeroValue = disks.Count == 0 ? "?" : $"{healthy}/{disks.Count}";
+        HeroLabel = disks.Count == 0 ? "couldn't read disks" : healthy == disks.Count ? "disks healthy" : "disks healthy, check the others";
+        Count = disks.Count > healthy ? disks.Count - healthy : null;
+        AutoSort();
+        SetBusy(false);
+        RaiseChanged();
+    }
+}
+
+public sealed class DriverUpdatesPage : Page
+{
+    public override string Title => "Driver Updates";
+
+    public DriverUpdatesPage()
+    {
+        List.EmptyText = "Checking Windows Update for drivers...";
+        AddSelectAll();
+        AddSort();
+        AddButton("Check again", false, RefreshAsync);
+        AddButton("Install selected", true, InstallAsync);
+        Subtitle = "Driver updates from Windows Update";
+        HeroValue = "...";
+        HeroLabel = "checking drivers";
+    }
+
+    protected override List<(string, Comparison<Row>)> SortOptions =>
+    [
+        ("Name", ByTitle),
+        ("Type", (a, b) => string.Compare(((DriverUpdate)a.Tag!).Class, ((DriverUpdate)b.Tag!).Class, StringComparison.OrdinalIgnoreCase) is var c and not 0 ? c : ByTitle(a, b)),
+        ("Newest", (a, b) => Nullable.Compare(((DriverUpdate)b.Tag!).Date, ((DriverUpdate)a.Tag!).Date)),
+    ];
+
+    void UpdateHero()
+    {
+        int n = List.Rows.Count(r => !r.Dim);
+        HeroValue = n.ToString();
+        HeroLabel = n == 0 ? "drivers are up to date" : $"driver update{(n == 1 ? "" : "s")} available, {List.Rows.Count(r => r.Selected)} selected";
+        Count = n > 0 ? n : null;
+    }
+
+    protected override void OnSelectionChanged() { UpdateHero(); base.OnSelectionChanged(); }
+
+    static string Describe(DriverUpdate d) => string.Join("  ·  ", new[]
+    {
+        d.Class, d.Manufacturer, d.Date is { } t ? t.ToString("MMM d, yyyy") : "", d.Size > 0 ? Report.Fmt(d.Size) : "",
+    }.Where(s => s.Length > 0));
+
+    public override async Task RefreshAsync()
+    {
+        SetBusy(true);
+        List.Rows = [];
+        List.EmptyText = "Checking Windows Update for drivers... (can take a minute)";
+        HeroValue = "...";
+        HeroLabel = "checking drivers";
+        Status.Text = "Asking Windows Update...";
+        RaiseChanged();
+        List<DriverUpdate> found = [];
+        string? error = null;
+        try
+        {
+            found = await Util.OnSta(Drivers.Search);
+            if (found.Count == 0) { await Task.Delay(3000); found = await Util.OnSta(Drivers.Search); }   // Windows Update sometimes answers empty while busy
+            if (found.Count > 0)
+            {
+                var installed = await Task.Run(() => { try { return Drivers.InstalledVersions(); } catch { return []; } });
+                foreach (var d in found) if (installed.TryGetValue(d.Model, out var v)) d.Installed = v;
+            }
+        }
+        catch (Exception e) { error = "Couldn't reach Windows Update: " + e.Message; }
+
+        List.Rows = found.Select(d => new Row
+        {
+            Tag = d, Title = d.Name, Sub = Describe(d),
+            Right = d.Installed != null && d.NewVersion != null ? $"{d.Installed}  →  {d.NewVersion}" : d.NewVersion ?? "",
+            Locked = !Util.IsAdmin, Warn = Util.IsAdmin ? null : "Needs admin, hit Run as admin to install",
+        }).ToList();
+        List.EmptyText = error ?? "Your drivers are up to date";
+        List.ScrollToTop();
+        Status.Text = error ?? "";
+        AutoSort();
+        SetBusy(false);
+        UpdateHero();
+        RaiseChanged();
+    }
+
+    async Task InstallAsync()
+    {
+        var picked = List.Rows.Where(r => r.Selected && !r.Locked).ToList();
+        if (picked.Count == 0) { Status.Text = Util.IsAdmin ? "Nothing ticked" : "Installing drivers needs admin, hit Run as admin"; return; }
+        using (var dlg = new ConfirmDialog($"Install {picked.Count} driver{(picked.Count == 1 ? "" : "s")}?",
+                   "Windows Update downloads and installs them. Your screen may flicker, and some need a restart.", null, "Install"))
+            if (dlg.ShowDialog(FindForm()) != DialogResult.Yes) return;
+
+        SetBusy(true);
+        foreach (var r in picked) { r.Pending = true; r.Warn = null; }
+        List.Invalidate();
+        Status.Text = "Downloading and installing... (can take a few minutes)";
+        Log($"--- Drivers {DateTime.Now:yyyy-MM-dd HH:mm} ---");
+        try
+        {
+            var ids = picked.Select(r => ((DriverUpdate)r.Tag!).Id).ToList();
+            var (results, reboot) = await Util.OnSta(() => Drivers.Install(ids));
+            int ok = 0;
+            foreach (var r in picked)
+            {
+                var d = (DriverUpdate)r.Tag!;
+                var res = results.FirstOrDefault(x => x.Id == d.Id);
+                r.Pending = false;
+                if (res?.Ok == true)
+                {
+                    ok++;
+                    r.Selected = false; r.Dim = true; r.Locked = true; r.Right = "Installed";
+                    Log($"{d.Name}: installed {d.NewVersion}");
+                }
+                else
+                {
+                    r.Warn = res?.Code == -1 ? "No longer offered, hit Check again" : "Install failed, see log";
+                    Log($"{d.Name}: failed (Windows Update code {res?.Code})");
+                }
+            }
+            if (reboot) Log("Restart your PC to finish installing drivers");
+            Status.Text = $"Installed {ok} of {picked.Count}." + (reboot ? " Restart your PC to finish." : "");
+            Badge = ok > 0 ? $"Installed {ok} driver{(ok == 1 ? "" : "s")}" : null;
+        }
+        catch (Exception e)
+        {
+            foreach (var r in picked) { r.Pending = false; r.Warn = "Install failed, see log"; }
+            Log("Driver install failed: " + e.Message);
+            Status.Text = "Install failed, details in the log";
+        }
+        SetBusy(false);
+        UpdateHero();
         RaiseChanged();
     }
 }

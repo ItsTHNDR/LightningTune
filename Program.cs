@@ -32,6 +32,17 @@ static class Program
             var (ups, err) = Winget.ListUpdates();
             if (err != null) sb.AppendLine(err);
             foreach (var u in ups) sb.AppendLine($"{u.Name} | {u.Id} | {u.Current} -> {u.Available}");
+            sb.AppendLine("== Driver updates ==");
+            try
+            {
+                var drv = Util.OnSta(Drivers.Search).GetAwaiter().GetResult();
+                var inst = drv.Count > 0 ? Drivers.InstalledVersions() : [];
+                foreach (var d in drv) sb.AppendLine($"{d.Name} | {d.Class} | {d.Manufacturer} | {(inst.TryGetValue(d.Model, out var v) ? v : "?")} -> {d.NewVersion} | {d.Date:yyyy-MM-dd}");
+            }
+            catch (Exception e) { sb.AppendLine("ERROR " + e.Message); }
+            sb.AppendLine("== Disks ==");
+            try { foreach (var d in Disks.List()) sb.AppendLine($"{d.Number} | {d.Name} | {d.Health} | {DiskHealthPage.Describe(d, 0, 0)}"); }
+            catch (Exception e) { sb.AppendLine("ERROR " + e.Message); }
             File.WriteAllText(listPath, sb.ToString());
             return 0;
         }

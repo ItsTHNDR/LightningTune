@@ -35,3 +35,22 @@ public static class Util
         return tcs.Task;
     }
 }
+
+public static class PowerShell
+{
+    /// <summary>Runs a script in a hidden Windows PowerShell and returns what it printed (stdout).</summary>
+    public static string Run(string script, int timeoutMs = 120_000)
+    {
+        var encoded = Convert.ToBase64String(System.Text.Encoding.Unicode.GetBytes("$ProgressPreference='SilentlyContinue'\n" + script));
+        var psi = new System.Diagnostics.ProcessStartInfo("powershell.exe", $"-NoProfile -NonInteractive -ExecutionPolicy Bypass -EncodedCommand {encoded}")
+        {
+            UseShellExecute = false, CreateNoWindow = true, RedirectStandardOutput = true, RedirectStandardError = true,
+            StandardOutputEncoding = System.Text.Encoding.UTF8,
+        };
+        using var p = System.Diagnostics.Process.Start(psi)!;
+        var outTask = p.StandardOutput.ReadToEndAsync();
+        _ = p.StandardError.ReadToEndAsync();
+        if (!p.WaitForExit(timeoutMs)) { try { p.Kill(true); } catch { } throw new TimeoutException("PowerShell took too long"); }
+        return outTask.Result;
+    }
+}

@@ -6,7 +6,7 @@ public sealed class MainForm : Form
 {
     readonly Header header = new();
     readonly TabBar tabs = new();
-    readonly List<Page> pages = [new CleanerPage(), new StartupPage(), new UpdatesPage(), new ShortcutsPage()];
+    readonly List<Page> pages = [new CleanerPage(), new StartupPage(), new UpdatesPage(), new DriverUpdatesPage(), new ShortcutsPage(), new DiskHealthPage()];
     readonly LogCard log = new();
     readonly FlatButton adminBtn = new() { Glyph = Theme.GlyphShield };
     readonly FlatButton gearBtn = new() { Glyph = Theme.GlyphSettings };
@@ -19,6 +19,7 @@ public sealed class MainForm : Form
     readonly bool shotDialog;
 
     Page Active => pages[tabs.Active];
+    static string AdminText => Util.IsAdmin ? "Running as admin" : "Run as admin";
 
     public MainForm(string? shotPath = null, int shotTab = 0, bool shotDialog = false, bool startMinimized = false)
     {
@@ -32,11 +33,12 @@ public sealed class MainForm : Form
         StartPosition = FormStartPosition.CenterScreen;
         MinimumSize = new Size(this.S(820), this.S(640));
         var work = Screen.PrimaryScreen?.WorkingArea ?? new Rectangle(0, 0, 1920, 1080);
-        ClientSize = new Size(this.S(1000), Math.Min(this.S(960), work.Height - this.S(60)));
+        ClientSize = new Size(this.S(1080), Math.Min(this.S(960), work.Height - this.S(60)));
         if (startMinimized) WindowState = FormWindowState.Minimized;
 
         // Admin button: relaunches elevated. Turns into a quiet label once we are admin.
-        adminBtn.Text = Util.IsAdmin ? "Running as admin" : "Run as admin";
+        adminBtn.Text = AdminText;
+        new ToolTip().SetToolTip(adminBtn, AdminText);
         adminBtn.Enabled = !Util.IsAdmin;
         adminBtn.Size = adminBtn.Measure();
         adminBtn.Click += (_, _) => { if (Util.RelaunchAsAdmin()) Close(); };
@@ -54,7 +56,7 @@ public sealed class MainForm : Form
         {
             p.Visible = p == pages[0];
             p.Log = line => log.Box.AppendText(line + "\r\n");
-            p.Changed += () => { if (p == Active) SyncHeader(); tabs.Invalidate(); };
+            p.Changed += () => { if (p == Active) SyncHeader(); PerformLayout(); tabs.Invalidate(); };
             Controls.Add(p);
         }
         Controls.Add(overlay);
@@ -73,7 +75,7 @@ public sealed class MainForm : Form
             if (Program.StartNote != null) log.Box.AppendText(Program.StartNote + "\r\n");
             ReportAutoClean();
             await pages[0].EnsureLoadedAsync();
-            foreach (var p in pages.Skip(1)) await p.EnsureLoadedAsync();   // fills the tab counts
+            await Task.WhenAll(pages.Skip(1).Select(p => p.EnsureLoadedAsync()));   // fills the tab counts (driver check is slow, so all at once)
             if (this.shotPath != null) await Snap(this.shotPath);
         };
     }
@@ -157,6 +159,10 @@ public sealed class MainForm : Form
         header.Bounds = new Rectangle(p, p, w, this.S(64));
         int ty = header.Bottom + this.S(18);
         gearBtn.Location = new Point(p + w - gearBtn.Width, ty);
+        // Admin button shows just the shield when the tabs need the room
+        adminBtn.Text = AdminText;
+        adminBtn.Size = adminBtn.Measure();
+        if (tabs.NeededWidth(this.S(14)) > gearBtn.Left - this.S(26) - adminBtn.Width - p) { adminBtn.Text = ""; adminBtn.Size = adminBtn.Measure(); }
         adminBtn.Location = new Point(gearBtn.Left - this.S(10) - adminBtn.Width, ty);
         tabs.Bounds = new Rectangle(p, ty, adminBtn.Left - this.S(16) - p, this.S(40));
         log.Bounds = new Rectangle(p, h - p - this.S(86), w, this.S(86));
@@ -169,18 +175,22 @@ public sealed class MainForm : Form
         }
     }
 
-    // --screenshot path [tab] (tab 4 = settings) / --screenshot-dialog path: save a preview image, then close
+    // --screenshot path [tab] (tab 10 = settings, 11 = auto-clean picker) / --screenshot-dialog path: save a preview image, then close
     async Task Snap(string path)
     {
-        if (shotTab is 4 or 5) { ToggleSettings(true); await Task.Delay(600); }
-        if (shotTab == 4) await settings.CheckForUpdatesAsync();
+        if (shotTab is 10 or 11)
+        {
+            ToggleSettings(true);
+            await Task.Delay(600);
+            if (shotTab == 10) await settings.CheckForUpdatesAsync();
+        }
         else tabs.Select(shotTab);
         await Task.Delay(300);
         Form target = this;
         Form? dlg = null;
         if (shotDialog)
         {
-            dlg = shotTab == 5 ? new AutoCleanPicker { StartPosition = FormStartPosition.Manual }
+            dlg = shotTab == 11 ? new AutoCleanPicker { StartPosition = FormStartPosition.Manual }
                 : new ConfirmDialog("Clean 5.2 GB?", "Deletes junk from 10 spots. Anything in use gets skipped.",
                 "The Recycle Bin gets emptied for good. No undo.") { StartPosition = FormStartPosition.Manual };
             dlg.Location = new Point(Left + (Width - dlg.Width) / 2, Top + (Height - dlg.Height) / 2);
@@ -189,7 +199,7 @@ public sealed class MainForm : Form
         }
         target.TopMost = true;
         target.Activate();
-        await Task.Delay(shotTab == 5 ? 4000 : 900);
+        await Task.Delay(shotTab == 11 ? 4000 : 900);
         using var bmp = new Bitmap(target.Width, target.Height);
         try
         {

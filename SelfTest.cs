@@ -230,6 +230,25 @@ static class SelfTest
             Check(script.Contains("Wait-Process -Id 4242") && script.Contains("'C:\\Bob''s Apps\\PcTuneUp.exe'") && script.Contains("--update-failed"),
                 "updates: helper waits for the app, quotes paths, restarts old version if swap fails");
 
+            // Disk Health parsing
+            var disksJson = """[{"Number":3,"Name":"KINGSTON SNV2S1000G ","Media":"SSD","Bus":"NVMe","Health":"Healthy","Status":"OK","Size":1000204886016,"Letters":["C"],"Temp":38,"Wear":2,"Hours":1234,"Errors":0},{"Number":2,"Name":"WDC","Media":"HDD","Bus":"SATA","Health":"Warning","Status":"Predictive Failure","Size":320072933376,"Letters":[],"Temp":null,"Wear":null,"Hours":null,"Errors":null}]""";
+            var dl = Disks.Parse(disksJson);
+            Check(dl.Count == 2 && dl[0].Name == "KINGSTON SNV2S1000G" && dl[0].Letters.SequenceEqual(["C:"]) && dl[0].Temp == 38 && dl[0].IsHealthy
+                  && !dl[1].IsHealthy && dl[1].Temp == null && dl[1].Letters.Count == 0, "disk health: Windows disk info parsed");
+            var line = DiskHealthPage.Describe(dl[0], 100L << 30, 900L << 30);
+            Check(line.Contains("SSD NVMe") && line.Contains("C:") && line.Contains("38°C") && line.Contains("2% worn") && line.Contains("1,234 h"),
+                $"disk health: summary line ({line})");
+            Check(Disks.Parse("").Count == 0, "disk health: empty answer handled");
+
+            // Driver Updates parsing
+            Check(Drivers.VersionIn("Intel Corporation Bluetooth Driver Update (24.90.0.3)") == "24.90.0.3"
+                  && Drivers.VersionIn("Intel - Bluetooth - 24.90.0.3") == "24.90.0.3" && Drivers.VersionIn("Realtek - Audio") == null, "drivers: version read from the title");
+            Check(Drivers.CleanName("Intel Corporation Bluetooth Driver Update (24.90.0.3)") == "Intel Corporation Bluetooth Driver Update"
+                  && Drivers.CleanName("Intel - Bluetooth - 24.90.0.3") == "Intel - Bluetooth" && Drivers.CleanName("Realtek - Audio") == "Realtek - Audio", "drivers: name without version");
+            Check(Drivers.PrettyClass("Display") == "Graphics" && Drivers.PrettyClass("MEDIA") == "Sound" && Drivers.PrettyClass("OtherHardware") == "Other hardware", "drivers: device types readable");
+            var instMap = Drivers.ParseInstalled("""[{"DeviceName":"Intel(R) Wireless Bluetooth(R)","DriverVersion":"24.80.0.2"},{"DeviceName":"Intel(R) Wireless Bluetooth(R)","DriverVersion":"1.0"}]""");
+            Check(instMap["intel(r) wireless bluetooth(r)"] == "24.80.0.2", "drivers: installed version matched by device name");
+
             // Recycle Bin query (read only)
             var rb = new RecycleBinItem { Name = "rb" };
             long rbSize = rb.Measure();

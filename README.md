@@ -6,8 +6,10 @@ Personal junk cleaner. Scans a fixed list of junk spots, shows sizes, deletes on
 Run `publish\PcTuneUp.exe`.
 - **Cleaner**: scan runs on open. Tick items (or Select all), hit **Clean selected**.
 - **Startup**: flip switches to turn startup apps on/off. Same flag Task Manager uses, nothing deleted.
-- **Updates**: outdated apps from winget. Tick, hit **Update selected**.
+- **App Updates**: outdated apps from winget. Tick, hit **Update selected**.
+- **Driver Updates**: driver updates from Windows Update. Tick, hit **Install selected** (needs admin).
 - **Shortcuts**: dead desktop/Start menu shortcuts. Removed ones go to the Recycle Bin.
+- **Disk Health**: health, free space, and with admin temperature and wear for each disk.
 
 All-users startup apps and shortcuts need admin.
 

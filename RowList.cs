@@ -14,9 +14,11 @@ public sealed class Row
     public string? Warn { get; set; }         // amber-dot note shown instead of Sub
     public bool Pending { get; set; }         // shows "..." on the right
     public bool Locked { get; set; }          // can't be toggled
+    public Color? RightColor { get; set; }    // e.g. green "Healthy"
+    public Color? BarColor { get; set; }      // e.g. amber when a disk is nearly full
 }
 
-public enum RowMode { Check, Switch }
+public enum RowMode { Check, Switch, Plain }   // Plain = info rows, nothing to toggle
 
 /// <summary>Scrollable card of rows: checkbox (or on/off switch), title, note, optional size bar, right text.</summary>
 public sealed class RowList : PaintedControl
@@ -56,7 +58,7 @@ public sealed class RowList : PaintedControl
         if (i != hover)
         {
             hover = i;
-            Cursor = i >= 0 && Enabled && !Rows[i].Locked ? Cursors.Hand : Cursors.Default;
+            Cursor = i >= 0 && Enabled && !Rows[i].Locked && Mode != RowMode.Plain ? Cursors.Hand : Cursors.Default;
             Invalidate();
         }
     }
@@ -66,7 +68,7 @@ public sealed class RowList : PaintedControl
     protected override void OnMouseClick(MouseEventArgs e)
     {
         int i = IndexAt(e.Location);
-        if (!Enabled || i < 0 || Rows[i].Locked || Rows[i].Pending) return;
+        if (!Enabled || Mode == RowMode.Plain || i < 0 || Rows[i].Locked || Rows[i].Pending) return;
         Rows[i].Selected = !Rows[i].Selected;
         Toggled?.Invoke(Rows[i]);
         Invalidate();
@@ -105,12 +107,13 @@ public sealed class RowList : PaintedControl
             var row = Rows[i];
             bool dim = row.Dim || row.Locked;
 
-            if (i == hover && Enabled && !row.Locked)
+            if (i == hover && Enabled && !row.Locked && Mode != RowMode.Plain)
                 Theme.FillRound(g, Theme.CardHover, new RectangleF(this.S(6), top + 1, Width - this.S(12), RowH - 2), this.S(10));
-            else if (i > 0 && i - 1 != hover)
+            else if (i > 0 && (i - 1 != hover || Mode == RowMode.Plain))
                 using (var pen = new Pen(Theme.Divider, 1)) g.DrawLine(pen, textX, top, right, top);
 
-            if (Mode == RowMode.Check) DrawCheck(g, row, new RectangleF(this.S(20), top + (RowH - this.S(20)) / 2f, this.S(20), this.S(20)));
+            if (Mode == RowMode.Plain) { }
+            else if (Mode == RowMode.Check) DrawCheck(g, row, new RectangleF(this.S(20), top + (RowH - this.S(20)) / 2f, this.S(20), this.S(20)));
             else DrawSwitch(g, row, new RectangleF(right - switchW, top + (RowH - switchH) / 2f, switchW, switchH));
 
             Theme.Text(g, row.Title, Theme.Name, dim ? Theme.TextSecondary : Theme.TextPrimary,
@@ -131,11 +134,11 @@ public sealed class RowList : PaintedControl
                 var bar = new RectangleF(rightEdge - rightW - this.S(16) - barW, top + RowH / 2f - this.S(4), barW, this.S(8));
                 Theme.FillRound(g, Theme.Track, bar, this.S(4));
                 if (!row.Pending && row.Bar > 0)
-                    Theme.FillRound(g, row.Selected && !row.Dim ? Theme.Accent : Theme.Hex("#5A5A5A"),
+                    Theme.FillRound(g, row.BarColor ?? (row.Selected && !row.Dim ? Theme.Accent : Theme.Hex("#5A5A5A")),
                         new RectangleF(bar.X, bar.Y, Math.Max(bar.Height, barW * row.Bar), bar.Height), this.S(4));
             }
             var rightText = row.Pending ? "..." : row.Right;
-            Theme.Text(g, rightText, Theme.Name, row.Pending || dim ? Theme.TextMuted : Theme.TextPrimary,
+            Theme.Text(g, rightText, Theme.Name, row.Pending || dim ? Theme.TextMuted : row.RightColor ?? Theme.TextPrimary,
                 new Rectangle(rightEdge - rightW, top, rightW, RowH), TextFormatFlags.Right | TextFormatFlags.VerticalCenter);
         }
 
@@ -190,13 +193,19 @@ public sealed class TabBar : PaintedControl
     int hover = -1;
     readonly List<Rectangle> rects = [];
 
+    /// <summary>Width all tabs need with the given side padding per tab.</summary>
+    public int NeededWidth(int pad) =>
+        Pages.Sum(p => TextRenderer.MeasureText(p.Title, Theme.Button).Width + pad
+            + (p.Count is { } c ? TextRenderer.MeasureText(c.ToString(), Theme.Small).Width + this.S(18) : 0)) + this.S(6) * Math.Max(0, Pages.Count - 1);
+
     void Measure()
     {
         rects.Clear();
-        int x = 0;
+        int x = 0, pad = this.S(32);
+        while (pad > this.S(14) && NeededWidth(pad) > Width) pad -= this.S(2);   // squeeze when the window is narrow
         foreach (var p in Pages)
         {
-            int w = TextRenderer.MeasureText(p.Title, Theme.Button).Width + this.S(32);
+            int w = TextRenderer.MeasureText(p.Title, Theme.Button).Width + pad;
             if (p.Count is { } c) w += TextRenderer.MeasureText(c.ToString(), Theme.Small).Width + this.S(18);
             rects.Add(new Rectangle(x, 0, w, Height));
             x += w + this.S(6);
