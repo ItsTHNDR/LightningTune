@@ -4,8 +4,12 @@ PC cleaner and tune-up. Finds the junk on your PC.
 
 ## Use
 Download `LightningTune.exe` from Releases and run it.
+- **Home**: your PC health score.
 - **Cleaner**: scan runs on open.
+- **Big Files**: biggest files on a drive.
+- **Uninstaller**: your apps and how big they are.
 - **Startup**: flip switches to turn startup apps on/off.
+- **Gaming Mode**: closes the apps you pick while you play.
 - **App Updates**: outdated apps from winget. Tick, hit **Update selected**.
 - **Driver Updates**: driver updates from Windows Update (needs admin).
 - **Shortcuts**: dead desktop/Start menu shortcuts.
