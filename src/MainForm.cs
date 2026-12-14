@@ -13,6 +13,13 @@ public sealed class MainForm : Form
     readonly FlatButton gearBtn = new() { Glyph = Theme.GlyphSettings };
     readonly SettingsPanel settings;
     readonly DimOverlay overlay = new() { Visible = false };
+    readonly UpdateToast toast = new() { Visible = false };
+    readonly NotifyIcon tray = new();
+    ReleaseInfo? newRelease;
+    string? dismissedTag;
+    DateTime lastUpdateCheck = DateTime.MinValue;
+    bool checkingUpdate, holdMinimize;
+    readonly bool startInTray;
     readonly System.Windows.Forms.Timer slide = new() { Interval = 10 };
     bool settingsOpen;
     readonly string? shotPath;
@@ -22,7 +29,7 @@ public sealed class MainForm : Form
     Page Active => pages[tabs.Active];
     static string AdminText => Util.IsAdmin ? "Admin mode" : "Run as admin";
 
-    public MainForm(string? shotPath = null, int shotTab = 0, bool shotDialog = false, bool startMinimized = false)
+    public MainForm(string? shotPath = null, int shotTab = 0, bool shotDialog = false, bool startMinimized = false, bool startInTray = false)
     {
         pages =
         [
@@ -43,7 +50,11 @@ public sealed class MainForm : Form
         MinimumSize = new Size(this.S(940), this.S(680));
         var work = Screen.PrimaryScreen?.WorkingArea ?? new Rectangle(0, 0, 1920, 1080);
         ClientSize = new Size(Math.Min(this.S(1180), work.Width - this.S(40)), Math.Min(this.S(960), work.Height - this.S(60)));
-        if (startMinimized) WindowState = FormWindowState.Minimized;
+        this.startInTray = startInTray;
+        if (startInTray) { Opacity = 0; ShowInTaskbar = false; }   // starts hidden in the tray (Run on startup + Start in tray)
+        else if (startMinimized) { WindowState = FormWindowState.Minimized; holdMinimize = true; }   // stays on the taskbar
+        if (shotPath != null) Program.Shooting = true;
+        if (Program.QuietShot) { StartPosition = FormStartPosition.Manual; Location = new Point(-20000, -20000); ShowInTaskbar = false; }   // screenshots render off-screen, nothing pops up
 
         // Admin button: relaunches elevated. Turns into a quiet label once we are admin.
         adminBtn.Text = AdminText;
@@ -53,6 +64,9 @@ public sealed class MainForm : Form
         adminBtn.Click += (_, _) => { if (Util.RelaunchAsAdmin()) Close(); };
         gearBtn.Size = gearBtn.Measure();
         gearBtn.Click += (_, _) => ToggleSettings(true);
+        toast.Open += OpenUpdate;
+        toast.Dismiss += () => { dismissedTag = newRelease?.Tag; toast.Visible = false; };
+        SetUpTray();
 
         settings = new SettingsPanel(() => { foreach (var p in pages) p.Resort(); }, () => _ = pages[0].RefreshAsync(), ApplyTheme) { Visible = false };
         settings.CloseRequested += () => ToggleSettings(false);
@@ -60,11 +74,12 @@ public sealed class MainForm : Form
         slide.Tick += (_, _) => SlideStep();
 
         tabs.Pages = pages;
-        Controls.AddRange([header, tabs, adminBtn, gearBtn, log]);
+        Controls.AddRange([header, tabs, adminBtn, gearBtn, log, toast]);
         foreach (var p in pages)
         {
             p.Visible = p == pages[0];
-            p.Log = line => log.Box.AppendText(line + "\r\n");
+            p.Log = line => log.Add(line);
+            p.ScanFinished += () => _ = CheckUpdateAsync(false);   // a scan finished: quick look for a new release (at most every 10 min)
             p.Changed += () =>
             {
                 if (p != home) home.Recalc();
@@ -86,9 +101,11 @@ public sealed class MainForm : Form
 
         Shown += async (_, _) =>
         {
-            if (Program.StartNote != null) log.Box.AppendText(Program.StartNote + "\r\n");
-            if (AppSettings.Current.GamingOn) log.Box.AppendText("Gaming mode is still on, stop it in the Gaming Mode tab\r\n");
-            ReportAutoClean();
+            if (this.startInTray) HideToTray(quiet: true);
+            if (this.shotPath == null) _ = CheckUpdateAsync(true);
+            if (Program.StartNote != null) log.Add(Program.StartNote);
+            if (AppSettings.Current.GamingOn) log.Add("Gaming mode is still on, stop it in the Gaming Mode tab");
+            if (this.shotPath == null) ReportAutoClean();   // screenshots don't use up the notice
             await home.EnsureLoadedAsync();
             var cleaner = pages[1].EnsureLoadedAsync();   // junk scan first, then everything else at once (driver check is slow)
             var rest = Task.WhenAll(pages.Skip(2).Where(p => p.LoadOnStart).Select(p => p.EnsureLoadedAsync()));
@@ -118,10 +135,103 @@ public sealed class MainForm : Form
         s.LastAutoCleanFreed = disk.LastAutoCleanFreed;
         if (s.LastAutoClean is { } t && (s.LastSeenAutoClean == null || t > s.LastSeenAutoClean))
         {
-            log.Box.AppendText($"Auto-clean ran {t:MMM d, HH:mm} and freed {Report.Fmt(s.LastAutoCleanFreed)}\r\n");
+            log.Add($"Auto-clean ran {t:MMM d, HH:mm} and freed {Report.Fmt(s.LastAutoCleanFreed)}");
             s.LastSeenAutoClean = t;
             s.Save();
         }
+    }
+
+    // ---- New update popup ----
+
+    /// <summary>Looks for a newer release on GitHub. force = skip the 10 minute wait (app start). Never downloads anything.</summary>
+    async Task CheckUpdateAsync(bool force)
+    {
+        if (checkingUpdate || (!force && DateTime.Now - lastUpdateCheck < TimeSpan.FromMinutes(10))) return;
+        checkingUpdate = true;
+        lastUpdateCheck = DateTime.Now;
+        try { if (await Updater.CheckAsync() is { } rel) ShowUpdate(rel); }
+        catch { /* offline or GitHub busy: try again after the next scan */ }
+        finally { checkingUpdate = false; }
+    }
+
+    void ShowUpdate(ReleaseInfo rel)
+    {
+        bool fresh = newRelease?.Tag != rel.Tag;
+        newRelease = rel;
+        gearBtn.Dot = true;
+        gearBtn.Invalidate();
+        if (fresh) log.Add($"Update available: {rel.Tag}, click the popup above the gear to update");
+        if (dismissedTag == rel.Tag) return;
+        toast.Version = rel.Tag;
+        toast.Visible = true;
+        PerformLayout();
+        toast.BringToFront();
+        toast.Invalidate();
+        if (!Visible && fresh) tray.ShowBalloonTip(6000, "Update Available!", $"{rel.Tag} is out. Open {Program.AppName} to update.", ToolTipIcon.Info);
+    }
+
+    /// <summary>Popup clicked: open Settings at Check for updates, which downloads it and turns into Update now.</summary>
+    void OpenUpdate()
+    {
+        dismissedTag = newRelease?.Tag;
+        toast.Visible = false;
+        ToggleSettings(true);
+        settings.RevealUpdates();
+        _ = settings.CheckForUpdatesAsync();
+    }
+
+    // ---- System tray ----
+
+    void SetUpTray()
+    {
+        tray.Icon = AppIcon.Get() ?? SystemIcons.Application;
+        tray.Text = Program.AppName;
+        var menu = new ContextMenuStrip { Renderer = new DarkMenuRenderer(), Font = Theme.Body, ShowImageMargin = false };
+        var open = new ToolStripMenuItem("Open " + Program.AppName) { Font = new Font(Theme.Body, FontStyle.Bold), Padding = new Padding(0, 4, 0, 4) };
+        open.Click += (_, _) => RestoreFromTray();
+        var exit = new ToolStripMenuItem("Exit") { Padding = new Padding(0, 4, 0, 4) };
+        exit.Click += (_, _) => { RestoreFromTray(); Close(); };
+        menu.Items.AddRange([open, exit]);
+        tray.ContextMenuStrip = menu;
+        tray.MouseClick += (_, e) => { if (e.Button == MouseButtons.Left) RestoreFromTray(); };
+        tray.BalloonTipClicked += (_, _) => RestoreFromTray();
+    }
+
+    void HideToTray(bool quiet = false)
+    {
+        Hide();
+        tray.Visible = true;
+        var s = AppSettings.Current;
+        if (!quiet && !s.TrayTipShown)
+        {
+            tray.ShowBalloonTip(5000, Program.AppName, "Still running down here. Click the icon to open it again.", ToolTipIcon.Info);
+            s.TrayTipShown = true;
+            s.Save();
+        }
+    }
+
+    void RestoreFromTray()
+    {
+        if (!ShowInTaskbar) ShowInTaskbar = true;
+        Opacity = 1;
+        Show();
+        if (WindowState == FormWindowState.Minimized) WindowState = FormWindowState.Normal;
+        Activate();
+        tray.Visible = false;
+    }
+
+    protected override void OnResize(EventArgs e)
+    {
+        base.OnResize(e);
+        if (WindowState != FormWindowState.Minimized) holdMinimize = false;
+        else if (Visible && !holdMinimize && shotPath == null && AppSettings.Current.MinimizeToTray) HideToTray();
+    }
+
+    protected override void OnFormClosed(FormClosedEventArgs e)
+    {
+        tray.Visible = false;
+        tray.Dispose();
+        base.OnFormClosed(e);
     }
 
     void SyncHeader()
@@ -210,6 +320,9 @@ public sealed class MainForm : Form
         if (adminBtn.Measure().Width > adminBtn.Width) adminBtn.Text = "Admin";
         adminBtn.Location = new Point(p, by);
         tabs.Bounds = new Rectangle(p, top, side, Math.Max(0, by - this.S(12) - top));
+        int th = this.S(62) + toast.ArrowH;
+        toast.Bounds = new Rectangle(p, by - this.S(6) - th, side, th);
+        toast.ArrowX = gearBtn.Left + gearBtn.Width / 2 - p;
 
         int cx = p + side + this.S(20), cw = w - side - this.S(20);
         log.Bounds = new Rectangle(cx, h - p - this.S(86), cw, this.S(86));
@@ -221,7 +334,9 @@ public sealed class MainForm : Form
         }
     }
 
-    // --screenshot path [tab] (tab 10 = settings, 11 = auto-clean picker, 12 = what's new) / --screenshot-dialog path: save a preview image, then close
+    protected override bool ShowWithoutActivation => Program.QuietShot;   // off-screen screenshots never take focus
+
+    // --screenshot path [tab] (tab 10 = settings, 11 = auto-clean picker, 12 = what's new, 13 = update popup, 14 = themes) / --screenshot-dialog path: save a preview image, then close
     async Task Snap(string path)
     {
         if (Environment.GetEnvironmentVariable("PCTUNEUP_SWITCH_THEME") is { } live) ApplyTheme(Themes.ByName(live));   // tests a live switch
@@ -236,6 +351,8 @@ public sealed class MainForm : Form
             tabs.Select(shotTab);
             await Task.Delay(300);
             for (int i = 0; i < 600 && Active.Busy; i++) await Task.Delay(200);   // slow tabs (Big Files) finish first
+            if (Environment.GetEnvironmentVariable("PCTUNEUP_SHOT_ARG") is { } arg) { Active.ShotPrep(arg); await Task.Delay(400); }
+            if (shotTab == 13) { await CheckUpdateAsync(true); await Task.Delay(400); }   // update popup (run with PCTUNEUP_PRETEND_VERSION)
         }
         await Task.Delay(300);
         Form target = this;
@@ -243,6 +360,7 @@ public sealed class MainForm : Form
         if (shotDialog)
         {
             dlg = shotTab == 11 ? new AutoCleanPicker { StartPosition = FormStartPosition.Manual }
+                : shotTab == 14 ? new ThemePicker(_ => { }) { StartPosition = FormStartPosition.Manual }
                 : shotTab == 12 ? new WhatsNewDialog("Updated to " + Updater.CurrentText,
                     WhatsNew.Lines(await Updater.NotesAsync(Environment.GetEnvironmentVariable("PCTUNEUP_NOTES_TAG") ?? "v0.1.2") ?? "")) { StartPosition = FormStartPosition.Manual }
                 : new ConfirmDialog("Clean 5.2 GB?", "Deletes junk from 10 spots. Anything in use gets skipped.",
@@ -251,19 +369,34 @@ public sealed class MainForm : Form
             dlg.Show(this);
             target = dlg;
         }
-        target.TopMost = true;
-        target.Activate();
+        if (!Program.QuietShot) { target.TopMost = true; target.Activate(); }
         await Task.Delay(shotTab == 11 ? 4000 : 900);
-        using var bmp = new Bitmap(target.Width, target.Height);
-        try
-        {
-            if (Environment.GetEnvironmentVariable("PCTUNEUP_SHOT_DRAW") != null) throw new InvalidOperationException();   // draw instead of copying the screen
-            using var g = Graphics.FromImage(bmp);
-            g.CopyFromScreen(target.Location, Point.Empty, target.Size);
-        }
-        catch { target.DrawToBitmap(bmp, new Rectangle(Point.Empty, target.Size)); }
+        using var bmp = Program.QuietShot ? DrawClient(target) : CopyScreen(target);
         bmp.Save(path, ImageFormat.Png);
         dlg?.Close();
         Close();
+    }
+
+    /// <summary>Draws a window's inside (no title bar) without it being on screen. Children first-to-last = top-to-bottom.</summary>
+    static Bitmap DrawClient(Form f)
+    {
+        var bmp = new Bitmap(f.ClientSize.Width, f.ClientSize.Height);
+        using (var g = Graphics.FromImage(bmp)) g.Clear(f.BackColor);
+        var bg = new PaintEventArgs(Graphics.FromImage(bmp), new Rectangle(Point.Empty, f.ClientSize));
+        try { typeof(Control).GetMethod("OnPaint", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)!.Invoke(f, [bg]); }   // the form's own painting (dialog titles)
+        finally { bg.Graphics.Dispose(); }
+        foreach (Control c in f.Controls.Cast<Control>().Reverse())
+            if (c.Visible && c.Width > 0 && c.Height > 0) c.DrawToBitmap(bmp, c.Bounds);
+        return bmp;
+    }
+
+    /// <summary>Copies the window off the screen, title bar included (PCTUNEUP_SHOT_SCREEN=1).</summary>
+    static Bitmap CopyScreen(Form f)
+    {
+        var area = Theme.VisibleBounds(f);
+        var bmp = new Bitmap(area.Width, area.Height);
+        using var g = Graphics.FromImage(bmp);
+        g.CopyFromScreen(area.Location, Point.Empty, area.Size);
+        return bmp;
     }
 }

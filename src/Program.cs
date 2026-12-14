@@ -8,6 +8,10 @@ static class Program
     public static string? StartNote;
     public static bool JustUpdated;
 
+    /// <summary>Taking a --screenshot. QuietShot = drawn off-screen with no focus taken (PCTUNEUP_SHOT_SCREEN=1 copies the real screen instead).</summary>
+    public static bool Shooting;
+    public static bool QuietShot => Shooting && Environment.GetEnvironmentVariable("PCTUNEUP_SHOT_SCREEN") == null;
+
     [STAThread]
     static int Main(string[] args)
     {
@@ -132,7 +136,7 @@ static class Program
         PcTuneUp.Theme.Apply(Themes.ByName(Environment.GetEnvironmentVariable("PCTUNEUP_THEME") ?? AppSettings.Current.Theme));   // env var: screenshots only
         ApplicationConfiguration.Initialize();
         int tab = args.Length >= 3 && int.TryParse(args[2], out var t) ? t : 0;
-        Application.Run(new MainForm(shot, tab, Arg("--screenshot-dialog") != null, atStartup));
+        Application.Run(new MainForm(shot, tab, Arg("--screenshot-dialog") != null, atStartup, atStartup && AppSettings.Current.StartInTray && shot == null));
         return 0;
     }
 }

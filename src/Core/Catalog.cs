@@ -10,33 +10,76 @@ public static class Catalog
 {
     public static List<JunkItem> Discover(AppSettings s)
     {
+        const JunkCategory Win = JunkCategory.Windows;
         var list = new List<JunkItem>
         {
-            new TempItem { Name = "Temp files", Note = "Skips anything in use or touched recently, keeps autosaves" },
+            new TempItem { Name = "Temp files", Note = "Skips anything in use or touched recently, keeps autosaves", Category = Win },
         };
         list.AddRange(Known().Where(Exists));
         list.AddRange(AfterEffects());
         list.AddRange(CustomFolders(s));
+        list.Add(new OldFilesItem
+        {
+            Name = "Program log files", Note = "Old logs apps leave behind, keeps the last 3 days",
+            FindFolders = () => FindAppFolders(["logs", "log"], 4), Match = OldFilesItem.LogLike,
+        });
+        list.Add(new OldFilesItem
+        {
+            Name = "Program temp files", Note = "Apps' own temp folders, skips anything from the last 2 days",
+            Folders = [@"%LOCALAPPDATA%\Packages\*\AC\Temp", @"%LOCALAPPDATA%\Packages\*\TempState"],
+            FindFolders = () => FindAppFolders(["temp", "tmp"], 3), MinAge = TimeSpan.FromDays(2),
+            SkipFolders = TempItem.KeepFolders, KeepExtensions = TempItem.KeepExtensions,
+        });
         list.Add(new TempItem
         {
             Name = "Windows temp files", Note = "System temp folder, same safety rules",
-            Root = Environment.ExpandEnvironmentVariables(@"%SystemRoot%\Temp"), RequiresAdmin = true,
+            Root = Environment.ExpandEnvironmentVariables(@"%SystemRoot%\Temp"), RequiresAdmin = true, Category = Win,
         });
         list.AddRange(new JunkItem[]
         {
             new FolderItem
             {
-                Name = "Windows Update downloads", Note = "Leftover update files", RequiresAdmin = true,
+                Name = "Windows Update downloads", Note = "Leftover update files", RequiresAdmin = true, Category = Win,
                 Folders = [@"%SystemRoot%\SoftwareDistribution\Download"],
+            },
+            new DeliveryOptimizationItem
+            {
+                Name = "Delivery Optimization cache", Note = "Update files Windows shares with other PCs, safe to clear", RequiresAdmin = true, Category = Win,
             },
             new FolderItem
             {
-                Name = "System error reports", Note = "System crash reports and minidumps", RequiresAdmin = true,
+                Name = "Windows cache files", Note = "Web cache Windows and apps keep, rebuilds itself", Category = Win,
+                Folders = [@"%LOCALAPPDATA%\Microsoft\Windows\INetCache"],
+            },
+            new OldFilesItem
+            {
+                Name = "Windows log files", Note = "Setup, update and repair logs older than a week", RequiresAdmin = true, Category = Win,
+                Folders = [@"%SystemRoot%\Logs", @"%SystemRoot%\Panther", @"%SystemRoot%\debug", @"%SystemRoot%\System32\LogFiles\Srt"],
+                Extensions = [".log", ".etl", ".cab", ".txt", ".old"], SkipFolders = ["MeasuredBoot"], MinAge = TimeSpan.FromDays(7),
+            },
+            new FolderItem
+            {
+                Name = "System error reports", Note = "System crash reports and minidumps", RequiresAdmin = true, Category = Win,
                 Folders = [@"%ProgramData%\Microsoft\Windows\WER\ReportArchive", @"%ProgramData%\Microsoft\Windows\WER\ReportQueue",
                            @"%ProgramData%\Microsoft\Windows\WER\Temp", @"%SystemRoot%\Minidump"],
             },
+            new FolderItem
+            {
+                Name = "Windows setup files", Note = "Leftovers from Windows upgrades. You can't undo the last upgrade after", RequiresAdmin = true,
+                DefaultOn = false, Category = Win,
+                Folders = [@"%SystemDrive%\$WINDOWS.~BT", @"%SystemDrive%\$WINDOWS.~WS", @"%SystemDrive%\$GetCurrent", @"%SystemDrive%\ESD\Download", @"%SystemDrive%\ESD\Windows"],
+            },
+            new FolderItem
+            {
+                Name = "GPU driver installer leftovers", Note = "Unpacked driver installers, your driver stays", RequiresAdmin = true,
+                Category = JunkCategory.Driver, Folders = [@"%SystemDrive%\NVIDIA", @"%SystemDrive%\AMD", @"%ProgramData%\NVIDIA Corporation\Downloader"],
+            },
         }.Where(Exists));
-        list.Add(new RecycleBinItem { Name = "Recycle Bin", Note = "Permanent, no undo. Off by default", DefaultOn = false });
+        list.Add(new RestorePointsItem
+        {
+            Name = "Old restore points", Note = "Keeps your newest one. Size is all of them together", RequiresAdmin = true, DefaultOn = false, Category = Win,
+        });
+        list.Add(new RecycleBinItem { Name = "Recycle Bin", Note = "Permanent, no undo. Off by default", DefaultOn = false, Category = Win });
         return list;
     }
 
@@ -45,12 +88,44 @@ public static class Catalog
     {
         FolderItem f => f.Folders.Any(p => PathGlob.Expand(p).Count > 0),
         TempItem t => Directory.Exists(t.Root),
+        OldFilesItem o => o.FindFolders != null || o.Folders.Any(p => PathGlob.Expand(p).Count > 0),
+        DeliveryOptimizationItem => Directory.Exists(Environment.ExpandEnvironmentVariables(@"%SystemRoot%\ServiceProfiles\NetworkService")),   // its folder needs admin to see
         _ => true,
     };
 
+    static IEnumerable<string> AppDataRoots =>
+    [
+        Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+        Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData),
+        Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), "AppData", "LocalLow"),
+    ];
+
+    /// <summary>App folders with one of these names (logs, temp...) a few levels inside AppData. Skips the main temp folder and Store apps.</summary>
+    public static List<string> FindAppFolders(string[] names, int depth, IEnumerable<string>? roots = null)
+    {
+        var found = new List<string>();
+        var skip = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
+        {
+            Path.GetTempPath().TrimEnd('\\'),
+            Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Packages"),
+            Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Temp"),
+        };
+        void Walk(DirectoryInfo dir, int level)
+        {
+            foreach (var c in FileOps.Children(dir))
+            {
+                if (c is not DirectoryInfo d || FileOps.IsLink(d) || skip.Contains(d.FullName)) continue;
+                if (names.Contains(d.Name, StringComparer.OrdinalIgnoreCase)) found.Add(d.FullName);
+                else if (level < depth) Walk(d, level + 1);
+            }
+        }
+        foreach (var r in roots ?? AppDataRoots) if (Directory.Exists(r)) Walk(new DirectoryInfo(r), 1);
+        return found;
+    }
+
     static FolderItem Chromium(string name, string userData, string process) => new()
     {
-        Name = name, Note = "Keeps logins and history", BlockedBy = [process],
+        Name = name, Note = "Keeps logins and history", BlockedBy = [process], Category = JunkCategory.Browser,
         Folders = [$@"{userData}\*\Cache", $@"{userData}\*\Code Cache", $@"{userData}\*\GPUCache"],
     };
 
@@ -63,23 +138,23 @@ public static class Catalog
     static IEnumerable<JunkItem> Known() =>
     [
         // Graphics drivers
-        new FolderItem { Name = "NVIDIA shader cache", Note = "Rebuilds itself, first game launch may stutter",
+        new FolderItem { Name = "NVIDIA shader cache", Category = JunkCategory.Driver, Note = "Rebuilds itself, first game launch may stutter",
             Folders = [@"%LOCALAPPDATA%\NVIDIA\DXCache", @"%LOCALAPPDATA%\NVIDIA\GLCache", @"%LOCALAPPDATA%\NVIDIA Corporation\NV_Cache"] },
-        new FolderItem { Name = "AMD shader cache", Note = "Rebuilds itself, first game launch may stutter",
+        new FolderItem { Name = "AMD shader cache", Category = JunkCategory.Driver, Note = "Rebuilds itself, first game launch may stutter",
             Folders = [@"%LOCALAPPDATA%\AMD\DxCache", @"%LOCALAPPDATA%\AMD\DxcCache", @"%LOCALAPPDATA%\AMD\GLCache", @"%LOCALAPPDATA%\AMD\VkCache"] },
-        new FolderItem { Name = "Intel shader cache", Note = "Rebuilds itself",
+        new FolderItem { Name = "Intel shader cache", Category = JunkCategory.Driver, Note = "Rebuilds itself",
             Folders = [@"%LOCALAPPDATA%\Intel\ShaderCache"] },
-        new FolderItem { Name = "DirectX shader cache", Note = "Rebuilds itself", Folders = [@"%LOCALAPPDATA%\D3DSCache"] },
+        new FolderItem { Name = "DirectX shader cache", Category = JunkCategory.Driver, Note = "Rebuilds itself", Folders = [@"%LOCALAPPDATA%\D3DSCache"] },
 
         // Browsers
         Chromium("Chrome cache", @"%LOCALAPPDATA%\Google\Chrome\User Data", "chrome"),
         Chromium("Edge cache", @"%LOCALAPPDATA%\Microsoft\Edge\User Data", "msedge"),
         Chromium("Brave cache", @"%LOCALAPPDATA%\BraveSoftware\Brave-Browser\User Data", "brave"),
         Chromium("Vivaldi cache", @"%LOCALAPPDATA%\Vivaldi\User Data", "vivaldi"),
-        new FolderItem { Name = "Opera cache", Note = "Keeps logins and history", BlockedBy = ["opera"],
+        new FolderItem { Name = "Opera cache", Category = JunkCategory.Browser, Note = "Keeps logins and history", BlockedBy = ["opera"],
             Folders = [@"%LOCALAPPDATA%\Opera Software\Opera Stable\Cache", @"%LOCALAPPDATA%\Opera Software\Opera Stable\Default\Cache",
                        @"%LOCALAPPDATA%\Opera Software\Opera GX Stable\Cache", @"%LOCALAPPDATA%\Opera Software\Opera GX Stable\Default\Cache"] },
-        new FolderItem { Name = "Firefox cache", Note = "Keeps logins and history", BlockedBy = ["firefox"],
+        new FolderItem { Name = "Firefox cache", Category = JunkCategory.Browser, Note = "Keeps logins and history", BlockedBy = ["firefox"],
             Folders = [@"%LOCALAPPDATA%\Mozilla\Firefox\Profiles\*\cache2"] },
 
         // Apps and launchers
@@ -114,9 +189,9 @@ public static class Catalog
             Folders = [@"%LOCALAPPDATA%\NuGet\v3-cache", @"%LOCALAPPDATA%\NuGet\plugins-cache"] },
 
         // Windows (user side)
-        new FolderItem { Name = "Crash dumps & error reports", Note = "Your apps' old crash logs",
+        new FolderItem { Name = "Crash dumps & error reports", Category = JunkCategory.Windows, Note = "Your apps' old crash logs",
             Folders = [@"%LOCALAPPDATA%\CrashDumps", @"%LOCALAPPDATA%\Microsoft\Windows\WER"] },
-        new FolderItem { Name = "Thumbnail cache", Note = "Explorer locks some, those get skipped",
+        new FolderItem { Name = "Thumbnail cache", Category = JunkCategory.Windows, Note = "Explorer locks some, those get skipped",
             Folders = [@"%LOCALAPPDATA%\Microsoft\Windows\Explorer"], Filter = "thumbcache_*.db" },
     ];
 

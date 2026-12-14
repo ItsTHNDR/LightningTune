@@ -10,7 +10,6 @@ public sealed class SettingsPanel : PaintedControl
     sealed record InfoItem(Func<string> Text) : Item;
     sealed record ActionItem(string Title, Func<string> Desc, Func<string> Button, Action Do, Func<bool>? IsEnabled = null) : Item;
     sealed record FolderListItem : Item;
-    sealed record ThemeItem : Item;
 
     readonly List<Item> items;
     readonly List<(Rectangle Rect, Item? Item, string? Option)> hits = [];
@@ -21,6 +20,11 @@ public sealed class SettingsPanel : PaintedControl
     static AppSettings S => AppSettings.Current;
 
     int scroll, contentHeight;
+    bool revealUpdates;
+    int updatesY;
+
+    /// <summary>Scrolls Check for updates into view next paint (the update popup opens the drawer there).</summary>
+    public void RevealUpdates() { revealUpdates = true; Invalidate(); }
     readonly Action foldersChanged;
 
     readonly Action<Palette> themeChanged;
@@ -40,11 +44,15 @@ public sealed class SettingsPanel : PaintedControl
                     if (!AutoStart.Set(v)) return Fail("Couldn't change the startup entry");
                     S.RunOnStartup = v; S.Save(); return true;
                 }),
+            new SwitchItem("Start in tray", "When Windows starts, it waits in the tray with no window",
+                () => S.StartInTray, v => { S.StartInTray = v; S.Save(); return true; }, () => S.RunOnStartup),
+            new SwitchItem("Minimize to tray", "Minimizing hides it next to the clock",
+                () => S.MinimizeToTray, v => { S.MinimizeToTray = v; S.Save(); return true; }),
             new SwitchItem("Auto sort", "Keeps every list in its chosen sort order",
                 () => S.AutoSort, v => { S.AutoSort = v; S.Save(); if (v) onAutoSortChanged(); return true; }),
 
             new HeaderItem("APPEARANCE"),
-            new ThemeItem(),
+            new ActionItem("Theme", () => Theme.Current.Name is "Dark" or "Light" ? Theme.Current.Name : $"{Theme.Current.Name}, {(Theme.Current.Dark ? "dark" : "light")}", () => "Change Theme", OpenThemes),
 
             new HeaderItem("UPDATES"),
             new ActionItem("Check for updates", UpdateText, UpdateButton, UpdateClicked, () => upd is not (Upd.Checking or Upd.Downloading or Upd.Installing)),
@@ -87,8 +95,8 @@ public sealed class SettingsPanel : PaintedControl
     {
         Upd.Checking => "Checking for updates...",
         Upd.Latest => "You have the latest update",
-        Upd.Downloading => $"New update available: {release!.Tag}, downloading {downloadPct}%",
-        Upd.Ready => $"New update available: {release!.Tag}",
+        Upd.Downloading => $"Update available: {release!.Tag}, downloading {downloadPct}%",
+        Upd.Ready => $"Update available: {release!.Tag}",
         Upd.Installing => "Updating, the app will restart...",
         Upd.Failed => "Couldn't check for updates",
         _ => $"You're on {Updater.CurrentText}",
@@ -173,6 +181,13 @@ public sealed class SettingsPanel : PaintedControl
         changed();
     }
 
+    void OpenThemes()
+    {
+        using var dlg = new ThemePicker(p => SetTheme(p.Name));
+        dlg.ShowDialog(FindForm());
+        Invalidate();
+    }
+
     void SetTheme(string name)
     {
         var p = Themes.ByName(name);
@@ -244,7 +259,6 @@ public sealed class SettingsPanel : PaintedControl
         UseWaitCursor = true;
         if (hit.Item is ActionItem a) a.Do();
         else if (hit.Item is FolderListItem && hit.Option != null) RemoveFolder(hit.Option);
-        else if (hit.Item is ThemeItem && hit.Option != null && hit.Option != Theme.Current.Name) SetTheme(hit.Option);
         else if (hit.Item is SwitchItem s) s.Set(!s.Get());
         else if (hit.Item is ChoiceItem c && hit.Option != null && hit.Option != c.Get() && !c.Set(hit.Option))
             error ??= "Couldn't update the schedule";
@@ -319,6 +333,7 @@ public sealed class SettingsPanel : PaintedControl
 
                 case ActionItem a:
                 {
+                    if (a.Title == "Check for updates") updatesY = y + scroll;
                     var row = new Rectangle(pad - this.S(10), y, w + this.S(20), this.S(62));
                     bool en = CanUse(a);
                     string label = a.Button();
@@ -330,35 +345,6 @@ public sealed class SettingsPanel : PaintedControl
                     Theme.Text(g, a.Title, Theme.Name, Theme.TextPrimary, new Rectangle(pad, y + this.S(9), w - bw - this.S(12), this.S(22)), TextFormatFlags.VerticalCenter);
                     Theme.Text(g, a.Desc(), Theme.Small, Theme.TextSecondary, new Rectangle(pad, y + this.S(31), w - bw - this.S(12), this.S(20)), TextFormatFlags.VerticalCenter);
                     y += row.Height + this.S(2);
-                    break;
-                }
-
-                case ThemeItem:
-                {
-                    int n = Themes.All.Length, gap = this.S(10);
-                    float sw = (w - gap * (n - 1)) / (float)n;
-                    int sh = this.S(52);
-                    for (int i = 0; i < n; i++)
-                    {
-                        var p = Themes.All[i];
-                        bool sel = p.Name == Theme.Current.Name;
-                        var r = new RectangleF(pad + i * (sw + gap), y + this.S(4), sw, sh);
-                        var hit = Rectangle.Round(new RectangleF(r.X, r.Y, r.Width, sh + this.S(26)));
-                        bool hov = hits.Count == hoverHit;
-                        hits.Add((hit, item, p.Name));
-                        if (sel || hov)
-                            Theme.FillRound(g, sel ? Theme.Accent : Theme.SwitchOff, RectangleF.Inflate(r, this.S(2.5f), this.S(2.5f)), this.S(11));
-                        Theme.FillRound(g, Theme.Hex(p.Window), r, this.S(9));
-                        // mini window: a card with a title line, a bar and an accent button
-                        var card = new RectangleF(r.X + this.S(7), r.Y + this.S(8), r.Width - this.S(14), r.Height - this.S(16));
-                        Theme.FillRound(g, Theme.Hex(p.Card), card, this.S(5));
-                        Theme.FillRound(g, Theme.Hex(p.TextSecondary), new RectangleF(card.X + this.S(6), card.Y + this.S(7), card.Width * 0.45f, this.S(4)), this.S(2));
-                        Theme.FillRound(g, Theme.Hex(p.Accent), new RectangleF(card.X + this.S(6), card.Y + this.S(16), card.Width * 0.6f, this.S(4)), this.S(2));
-                        Theme.FillRound(g, Theme.Hex(p.AccentButton), new RectangleF(card.Right - this.S(18), card.Bottom - this.S(11), this.S(12), this.S(6)), this.S(3));
-                        Theme.Text(g, p.Name, Theme.Small, sel ? Theme.TextPrimary : Theme.TextSecondary,
-                            new Rectangle((int)r.X - this.S(4), (int)r.Bottom + this.S(4), (int)r.Width + this.S(8), this.S(20)), TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter);
-                    }
-                    y += sh + this.S(36);
                     break;
                 }
 
@@ -401,6 +387,13 @@ public sealed class SettingsPanel : PaintedControl
             y += this.S(24);
         }
         contentHeight = y + scroll;
+        if (revealUpdates)
+        {
+            revealUpdates = false;
+            int max = Math.Max(0, contentHeight - Height + this.S(60));
+            bool hidden = updatesY - scroll < 0 || updatesY - scroll + this.S(62) > Height - this.S(60);
+            if (hidden) { scroll = Math.Clamp(updatesY - this.S(120), 0, max); Invalidate(); }
+        }
 
         var foot = new Rectangle(0, Height - this.S(60), Width, this.S(60));
         using (var fb = new SolidBrush(Theme.Panel)) g.FillRectangle(fb, foot.X + 1, foot.Y, foot.Width, foot.Height);

@@ -55,7 +55,64 @@ public static class Themes
         "#0F6CBD", "#0F6CBD", "#115EA3", "#0C4A80", "#A9C8E8", "#9FBCD9",
         "#0E7A0D", "#C77700", "#C42B1C");
 
-    public static readonly Palette[] All = [Dark, Midnight, Forest, Sunset, Light];
+    public static readonly Palette Ocean = new("Ocean", true,
+        "#0B1518", "#111F23", "#17292E", "#1B2E33", "#1F3439", "#0E1A1D", "#15252A",
+        "#1A2D32", "#22383E", "#15262A", "#233B41", "#3F5A61", "#2B4248",
+        "#355057", "#4A666D", "#2F454A", "#8FA6AB",
+        "#E6F2F4", "#93AAB0", "#63797F",
+        "#22B8CF", "#0E7C8E", "#128EA2", "#0A6676", "#1D4A52", "#173B42",
+        "#2DBE7E", "#FBB315", "#F0545B");
+
+    public static readonly Palette Violet = new("Violet", true,
+        "#13111A", "#1C1925", "#24202F", "#2A2535", "#2E2939", "#17141F", "#211D2B",
+        "#282333", "#322C40", "#221E2C", "#352F44", "#585070", "#3D3650",
+        "#4A4260", "#5E5578", "#3C354D", "#A097B8",
+        "#EEEAF6", "#A39BB8", "#716A85",
+        "#9D7BFF", "#6D4AE0", "#7C5AF0", "#5A3BC4", "#3D3170", "#2F2757",
+        "#22B573", "#FBB315", "#F0545B");
+
+    public static readonly Palette Rose = new("Rose", true,
+        "#171013", "#22171C", "#2B1E24", "#31232A", "#35262D", "#1C1317", "#271B21",
+        "#2F2128", "#3B2A32", "#281C22", "#402E37", "#6A4F5B", "#4A3640",
+        "#573F4A", "#6E5460", "#45333B", "#B096A2",
+        "#F6ECF0", "#B39BA6", "#806A74",
+        "#F0508C", "#C4306A", "#D63B78", "#A3245A", "#5A2A3E", "#4A2233",
+        "#2DB55D", "#FBC02D", "#FF6B57");
+
+    public static readonly Palette Neon = new("Neon", true,
+        "#000000", "#0E0E0E", "#171717", "#1C1C1C", "#1F1F1F", "#080808", "#141414",
+        "#1A1A1A", "#242424", "#141414", "#262626", "#474747", "#2E2E2E",
+        "#3A3A3A", "#505050", "#2E2E2E", "#8A8A8A",
+        "#F5F5F5", "#9A9A9A", "#666666",
+        "#8BDB3A", "#4C8A16", "#5A9E1C", "#3D7211", "#2F4A1A", "#233614",
+        "#2DD4BF", "#FBB315", "#F0545B");
+
+    public static readonly Palette Mint = new("Mint", false,
+        "#EEF5F1", "#FFFFFF", "#EEF6F2", "#E0EAE4", "#DCE7E1", "#F7FBF9", "#E8F0EC",
+        "#E0EBE5", "#D2E0D8", "#C6D6CD", "#D0DFD7", "#B3C7BC", "#BFD0C6",
+        "#B3C4BA", "#849A8E", "#C4D3CA", "#F2F6F4",
+        "#15241C", "#52655A", "#869A8E",
+        "#0E9F6E", "#047857", "#036A4C", "#02523B", "#A7D9C4", "#9CCBB7",
+        "#0E7A0D", "#C77700", "#C42B1C");
+
+    public static readonly Palette Lavender = new("Lavender", false,
+        "#F3F1F8", "#FFFFFF", "#F3F0FA", "#E6E2F0", "#E2DEEE", "#FAF9FD", "#EDEAF5",
+        "#E6E2F1", "#D9D3EA", "#CDC6E2", "#D6D0E8", "#BDB4D6", "#C8C0DD",
+        "#BDB5D3", "#8D84A8", "#CBC5DC", "#F5F3FA",
+        "#1D1928", "#5B5470", "#8E87A3",
+        "#7C4DFF", "#6A3DE8", "#5B30D0", "#4A24AE", "#C9B8F5", "#BEB0E6",
+        "#0E7A0D", "#C77700", "#C42B1C");
+
+    public static readonly Palette Sand = new("Sand", false,
+        "#F6F2EC", "#FFFFFF", "#F8F3EC", "#ECE5DB", "#E7DFD4", "#FBF9F6", "#F0EAE2",
+        "#EBE4DA", "#DFD6CA", "#D3C9BB", "#DCD2C5", "#C7BAA9", "#D0C5B6",
+        "#C6BAAA", "#9A8C7A", "#D3C9BC", "#F8F5F1",
+        "#241D16", "#625748", "#998C7C",
+        "#E8651C", "#C2410C", "#A9380A", "#8C2E08", "#F2C3A6", "#E6B99D",
+        "#0E7A0D", "#B86E00", "#C42B1C");
+
+    /// <summary>8 dark, then 4 light (the theme window shows them in two groups).</summary>
+    public static readonly Palette[] All = [Dark, Midnight, Forest, Sunset, Ocean, Violet, Rose, Neon, Light, Mint, Lavender, Sand];
 
     public static Palette ByName(string? name) => All.FirstOrDefault(p => p.Name.Equals(name, StringComparison.OrdinalIgnoreCase)) ?? Dark;
 }
@@ -185,6 +242,12 @@ public static class Theme
 
     // Dark title bar + matching caption color (Windows 11)
     [DllImport("dwmapi.dll")] static extern int DwmSetWindowAttribute(IntPtr hwnd, int attr, ref int value, int size);
+    [DllImport("dwmapi.dll")] static extern int DwmGetWindowAttribute(IntPtr hwnd, int attr, out RECT value, int size);
+    struct RECT { public int Left, Top, Right, Bottom; }
+
+    /// <summary>The part of a window you actually see on screen (no invisible resize border).</summary>
+    public static Rectangle VisibleBounds(Form f)
+        => DwmGetWindowAttribute(f.Handle, 9, out var r, Marshal.SizeOf<RECT>()) == 0 ? Rectangle.FromLTRB(r.Left, r.Top, r.Right, r.Bottom) : f.Bounds;   // 9 = extended frame bounds
     [DllImport("uxtheme.dll", CharSet = CharSet.Unicode)] static extern int SetWindowTheme(IntPtr hwnd, string? app, string? idList);
 
     public static void TitleBar(IntPtr hwnd)

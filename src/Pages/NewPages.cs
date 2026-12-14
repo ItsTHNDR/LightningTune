@@ -115,7 +115,7 @@ public sealed class BigFilesPage : Page
         AddSort();
         AddButton("Show in folder", false, ShowInFolder);
         AddButton("Rescan", false, RefreshAsync);
-        AddButton("Recycle selected", true, RecycleAsync);
+        AddButton("Delete selected", true, DeleteAsync);
         drives.Reload();
         var saved = AppSettings.Current.BigFilesDrive;
         drive = saved != null && drives.Names.Contains(saved, StringComparer.OrdinalIgnoreCase) ? saved
@@ -129,7 +129,7 @@ public sealed class BigFilesPage : Page
             AppSettings.Current.Save();
             _ = RefreshAsync();
         };
-        Subtitle = "Biggest files on the drive you pick. Check before you recycle";
+        Subtitle = "Biggest files on the drive you pick. Files in the same folder are grouped";
         HeroValue = "...";
         HeroLabel = "pick a drive";
     }
@@ -139,17 +139,49 @@ public sealed class BigFilesPage : Page
         ("Size", (a, b) => F(b).Size.CompareTo(F(a).Size)),
         ("Name", ByTitle),
         ("Oldest", (a, b) => F(a).Modified.CompareTo(F(b).Modified)),
-        ("Type", (a, b) => string.Compare(F(a).Kind, F(b).Kind, StringComparison.OrdinalIgnoreCase) is var c and not 0 ? c : F(b).Size.CompareTo(F(a).Size)),
+        ("Type", (a, b) => string.Compare(K(a), K(b), StringComparison.OrdinalIgnoreCase) is var c and not 0 ? c : F(b).Size.CompareTo(F(a).Size)),
     ];
 
     static BigFile F(Row r) => (BigFile)r.Tag!;
+    static string K(Row r) => r.Children != null ? "Folder" : F(r).Kind;
+    /// <summary>Every file row, inside folder groups too.</summary>
+    IEnumerable<Row> FileRows() => List.Rows.SelectMany(r => r.Children ?? [r]);
 
     void UpdateHero()
     {
-        long sel = List.Rows.Where(r => r.Selected).Sum(r => F(r).Size);
-        long all = List.Rows.Sum(r => F(r).Size);
-        HeroValue = Report.Fmt(sel);
-        HeroLabel = $"selected, {Report.Fmt(all)} in {List.Rows.Count} big files on {drive}";
+        var all = FileRows().ToList();
+        HeroValue = Report.Fmt(all.Where(r => r.Selected).Sum(r => F(r).Size));
+        HeroLabel = $"selected, {Report.Fmt(all.Sum(r => F(r).Size))} in {all.Count} big files on {drive}";
+    }
+
+    /// <summary>Builds the rows: files that share a folder go in one group you can open.</summary>
+    void ShowFiles(ISet<string>? open = null)
+    {
+        var groups = BigFiles.Group(files);
+        long max = Math.Max(1, groups.Count > 0 ? groups.Max(x => x.Files.Sum(f => f.Size)) : 1);
+        Row FileRow(BigFile f, bool inGroup) => new()
+        {
+            Tag = f, Title = Path.GetFileName(f.Path), Right = Report.Fmt(f.Size), Bar = (float)f.Size / max,
+            Sub = $"{f.Kind}  ·  {f.Modified:MMM d, yyyy}" + (inGroup ? "" : $"  ·  {Path.GetDirectoryName(f.Path)}"),
+        };
+        List.Rows = groups.Select(x =>
+        {
+            if (x.Folder == null) return FileRow(x.Files[0], false);
+            long total = x.Files.Sum(f => f.Size);
+            return new Row
+            {
+                Tag = new BigFile(x.Folder, total, x.Files.Max(f => f.Modified)),
+                Title = Path.GetFileName(x.Folder) is { Length: > 0 } n ? n : x.Folder,
+                Sub = $"{x.Files.Count} files  ·  {x.Folder}", Right = Report.Fmt(total), Bar = (float)total / max,
+                Children = x.Files.Select(f => FileRow(f, true)).ToList(),
+                Expanded = open?.Contains(x.Folder) == true,
+            };
+        }).ToList();
+    }
+
+    public override void ShotPrep(string arg)
+    {
+        if (arg == "expand" && List.Rows.FirstOrDefault(r => r.Children != null) is { } g) { g.Expanded = true; List.Invalidate(); }
     }
 
     protected override void OnSelectionChanged() { if (!Busy) UpdateHero(); base.OnSelectionChanged(); }
@@ -180,13 +212,7 @@ public sealed class BigFilesPage : Page
         catch (Exception e) { files = []; error = "Couldn't scan: " + e.Message; }
         if (my != cts) return;
 
-        long max = files.Count > 0 ? files[0].Size : 1;
-        List.Rows = files.Select(f => new Row
-        {
-            Tag = f, Title = Path.GetFileName(f.Path),
-            Sub = $"{f.Kind}  ·  {f.Modified:MMM d, yyyy}  ·  {Path.GetDirectoryName(f.Path)}",
-            Right = Report.Fmt(f.Size), Bar = (float)f.Size / max,
-        }).ToList();
+        ShowFiles();
         List.EmptyText = error ?? $"No files over {Report.Fmt(BigFiles.MinSize)} on {drive}";
         List.ScrollToTop();
         Status.Text = error ?? $"Looked at {seen:N0} files on {drive}";
@@ -198,20 +224,21 @@ public sealed class BigFilesPage : Page
 
     Task ShowInFolder()
     {
-        var row = List.Rows.FirstOrDefault(r => r.Selected);
+        var row = FileRows().FirstOrDefault(r => r.Selected);
         if (row == null) { Status.Text = "Tick a file first"; return Task.CompletedTask; }
         try { Process.Start("explorer.exe", $"/select,\"{F(row).Path}\"")?.Dispose(); } catch { }
         return Task.CompletedTask;
     }
 
-    async Task RecycleAsync()
+    /// <summary>"Delete" sends the files to the Recycle Bin, so a wrong click can still be undone.</summary>
+    async Task DeleteAsync()
     {
-        var picked = List.Rows.Where(r => r.Selected).ToList();
+        var picked = FileRows().Where(r => r.Selected).ToList();
         if (picked.Count == 0) { Status.Text = "Nothing ticked"; return; }
         long total = picked.Sum(r => F(r).Size);
-        using (var dlg = new ConfirmDialog($"Recycle {Report.Fmt(total)}?",
+        using (var dlg = new ConfirmDialog($"Delete {Report.Fmt(total)}?",
                    $"Sends {picked.Count} file{(picked.Count == 1 ? "" : "s")} to the Recycle Bin, so you can still get them back. The space frees up when you empty the bin.",
-                   null, "Recycle"))
+                   null, "Delete"))
             if (dlg.ShowDialog(FindForm()) != DialogResult.Yes) return;
 
         SetBusy(true);
@@ -224,15 +251,27 @@ public sealed class BigFilesPage : Page
             var f = F(row);
             row.Pending = true;
             List.Invalidate();
-            Status.Text = $"Recycling {Path.GetFileName(f.Path)}...";
+            Status.Text = $"Deleting {Path.GetFileName(f.Path)}...";
             bool sent = await Util.OnSta(() => RecycleBin.Send(f.Path, owner));
             row.Pending = false;
-            if (sent) { ok++; done += f.Size; Log($"Recycled {f.Path} ({Report.Fmt(f.Size)})"); }
-            else { row.Warn = "Couldn't recycle it, it may be open"; Log($"Couldn't recycle {f.Path}"); }
+            if (sent) { ok++; done += f.Size; Log($"Deleted {f.Path} ({Report.Fmt(f.Size)}), it's in the Recycle Bin"); }
+            else { row.Warn = "Couldn't delete it, it may be open"; Log($"Couldn't delete {f.Path}"); }
         }
-        List.Rows = List.Rows.Where(r => !(r.Selected && !File.Exists(F(r).Path))).ToList();
-        Status.Text = $"Recycled {ok} of {picked.Count}. Empty the Recycle Bin to get the space back.";
-        Badge = ok > 0 ? $"Recycled {Report.Fmt(done)}" : null;
+        // Rebuild without the deleted files, keeping open folders and the ticks on files that stayed
+        var open = List.Rows.Where(r => r.Expanded).Select(r => F(r).Path).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        var stillTicked = FileRows().Where(r => r.Selected).Select(r => F(r).Path).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        var warned = FileRows().Where(r => r.Warn != null).ToDictionary(r => F(r).Path, r => r.Warn, StringComparer.OrdinalIgnoreCase);
+        files = files.Where(x => File.Exists(x.Path)).ToList();
+        ShowFiles(open);
+        foreach (var r in FileRows())
+        {
+            r.Selected = stillTicked.Contains(F(r).Path);
+            r.Warn = warned.GetValueOrDefault(F(r).Path);
+        }
+        foreach (var g in List.Rows.Where(r => r.Children != null)) g.Selected = g.Children!.All(c => c.Selected);
+        AutoSort();
+        Status.Text = $"Deleted {ok} of {picked.Count}. They're in the Recycle Bin, empty it to get the space back.";
+        Badge = ok > 0 ? $"Deleted {Report.Fmt(done)}" : null;
         SetBusy(false);
         UpdateHero();
         RaiseChanged();
@@ -242,17 +281,37 @@ public sealed class BigFilesPage : Page
 /// <summary>Installed desktop apps with size and install date. Uninstalls through each app's own uninstaller.</summary>
 public sealed class UninstallerPage : Page
 {
+    readonly SearchBox search = new() { Placeholder = "Search your apps, typos are fine" };
+    List<Row> all = [];
     public override string Title => "Uninstaller";
+    protected override int TopHeight => this.S(46);
 
     public UninstallerPage()
     {
+        SetTop(search);
+        search.Changed += _ => ApplySearch();
         List.ShowBars = true;
         List.EmptyText = "Loading your apps...";
         AddSort();
-        AddButton("Refresh", false, RefreshAsync);
+        AddButton("Rescan", false, RefreshAsync);
         AddButton("Uninstall selected", true, UninstallAsync);
         Subtitle = "Apps installed on this PC";
     }
+
+    /// <summary>Shows the apps whose name matches the search, best match first. Ticks stay when the search changes.</summary>
+    void ApplySearch()
+    {
+        var q = search.Box.Text.Trim();
+        if (q.Length == 0) { List.Rows = all.ToList(); ApplySort(); }
+        else List.Rows = all.Select(r => (Row: r, Score: Fuzzy.Score(q, r.Title))).Where(x => x.Score > 0)
+                .OrderByDescending(x => x.Score).ThenBy(x => x.Row.Title, StringComparer.OrdinalIgnoreCase).Select(x => x.Row).ToList();
+        List.EmptyText = q.Length > 0 && all.Count > 0 ? $"No apps match \"{q}\"" : "No apps found";
+        List.ScrollToTop();
+        UpdateHero();
+        RaiseChanged();
+    }
+
+    public override void ShotPrep(string arg) => search.Box.Text = arg;
 
     static InstalledApp A(Row r) => (InstalledApp)r.Tag!;
 
@@ -267,9 +326,11 @@ public sealed class UninstallerPage : Page
 
     void UpdateHero()
     {
-        int sel = List.Rows.Count(r => r.Selected);
-        HeroValue = List.Rows.Count.ToString();
-        HeroLabel = sel > 0 ? $"apps installed, {sel} selected" : $"apps installed, {Report.Fmt(List.Rows.Sum(r => A(r).Size))}";
+        int sel = all.Count(r => r.Selected);
+        bool searching = search.Box.Text.Trim().Length > 0;
+        HeroValue = (searching ? List.Rows.Count : all.Count).ToString();
+        HeroLabel = searching ? $"of {all.Count} apps match" + (sel > 0 ? $", {sel} selected" : "")
+            : sel > 0 ? $"apps installed, {sel} selected" : $"apps installed, {Report.Fmt(all.Sum(r => A(r).Size))}";
     }
 
     protected override void OnSelectionChanged() { UpdateHero(); base.OnSelectionChanged(); }
@@ -285,14 +346,14 @@ public sealed class UninstallerPage : Page
         Status.Text = "Reading installed apps...";
         var apps = await Task.Run(InstalledApps.List);
         long max = Math.Max(1, apps.Count > 0 ? apps.Max(a => a.Size) : 1);
-        List.Rows = apps.Select(a => new Row
+        var ticked = all.Where(r => r.Selected).Select(r => A(r).KeyName).ToHashSet();
+        all = apps.Select(a => new Row
         {
-            Tag = a, Title = a.Name, Sub = Describe(a),
+            Tag = a, Title = a.Name, Sub = Describe(a), Selected = ticked.Contains(a.KeyName),
             Right = a.Size > 0 ? Report.Fmt(a.Size) : "", Bar = a.Size > 0 ? (float)a.Size / max : 0,
         }).ToList();
-        List.EmptyText = "No apps found";
         Status.Text = "";
-        AutoSort();
+        ApplySearch();
         SetBusy(false);
         UpdateHero();
         RaiseChanged();
@@ -300,10 +361,11 @@ public sealed class UninstallerPage : Page
 
     async Task UninstallAsync()
     {
-        var picked = List.Rows.Where(r => r.Selected).ToList();
+        var picked = all.Where(r => r.Selected).ToList();   // ticks hidden by the search count too, the dialog names them
         if (picked.Count == 0) { Status.Text = "Nothing ticked"; return; }
+        var names = picked.Select(r => r.Title).ToList();
         using (var dlg = new ConfirmDialog($"Uninstall {picked.Count} app{(picked.Count == 1 ? "" : "s")}?",
-                   "Each app's own uninstaller opens, one at a time. Follow its steps, some ask for admin.", null, "Uninstall"))
+                   $"{string.Join(", ", names.Take(3))}{(names.Count > 3 ? $" and {names.Count - 3} more" : "")}. Each one's own uninstaller opens, one at a time.", null, "Uninstall"))
             if (dlg.ShowDialog(FindForm()) != DialogResult.Yes) return;
 
         SetBusy(true);
@@ -322,6 +384,7 @@ public sealed class UninstallerPage : Page
             else { row.Warn = "Not uninstalled, " + why; Log($"{a.Name}: {why}"); }
             List.Invalidate();
         }
+        foreach (var row in picked) row.Selected = false;
         SetBusy(false);
         await RefreshAsync();
         Status.Text = $"Uninstalled {ok} of {picked.Count}";
@@ -342,7 +405,7 @@ public sealed class GamingPage : Page
         List.EmptyText = "Looking at what's running...";
         List.Toggled += OnToggled;
         AddSort();
-        AddButton("Refresh", false, RefreshAsync);
+        AddButton("Rescan", false, RefreshAsync);
         toggle = AddButton("Start gaming mode", true, ToggleAsync);
         Subtitle = "Tick the apps to close while you play. Stop opens them again";
         SyncButton();
@@ -351,6 +414,7 @@ public sealed class GamingPage : Page
     protected override List<(string, Comparison<Row>)> SortOptions =>
     [
         ("Memory", (a, b) => Ram(b).CompareTo(Ram(a))),
+        ("Enabled", (a, b) => b.Selected.CompareTo(a.Selected) is var c and not 0 ? c : Ram(b).CompareTo(Ram(a))),
         ("Name", ByTitle),
     ];
 

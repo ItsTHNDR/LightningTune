@@ -29,6 +29,9 @@ public sealed class AppSettings
     public List<string> GamingApps { get; set; } = [];     // exe paths gaming mode closes
     public bool GamingOn { get; set; }
     public List<string> GamingClosed { get; set; } = [];   // what it closed, reopened on stop
+    public bool MinimizeToTray { get; set; } = true;
+    public bool StartInTray { get; set; }                 // only used when Run on startup is on
+    public bool TrayTipShown { get; set; }
 
     /// <summary>Old (v0.1.0) saved ticks: a list of names from the fixed list. Read for carry-over only.</summary>
     public List<string>? CleanerTicks { get; set; }

@@ -3,6 +3,7 @@ namespace PcTuneUp;
 /// <summary>Dark "are you sure" dialog in the app's style.</summary>
 public sealed class ConfirmDialog : Form
 {
+    protected override bool ShowWithoutActivation => Program.QuietShot;
     readonly string title, body;
     readonly string? warning;
     readonly FlatButton ok = new() { Text = "Clean", Primary = true };

@@ -19,6 +19,10 @@ public abstract class Page : PaintedControl
     public bool Busy { get; private set; }
     public Action<string> Log { get; set; } = _ => { };
     public event Action? Changed;
+    /// <summary>A scan or action on this tab just finished (the app uses it to look for a new release).</summary>
+    public event Action? ScanFinished;
+    /// <summary>Screenshot helper: puts the tab in a state worth showing (dev only).</summary>
+    public virtual void ShotPrep(string arg) { }
 
     protected readonly RowList List = new();
     protected readonly Label Status = new()
@@ -140,8 +144,10 @@ public abstract class Page : PaintedControl
     {
         Busy = on;
         foreach (var b in Buttons) b.Enabled = !on;
-        List.Enabled = !on;
+        List.Frozen = on;   // not Enabled = false: a disabled list can't scroll
+        List.Invalidate();
         OnSelectionChanged();
+        if (!on) ScanFinished?.Invoke();
     }
 
     public async Task EnsureLoadedAsync()
@@ -181,11 +187,17 @@ public sealed class CleanerPage : Page
     List<JunkItem> items = [];
     readonly Dictionary<JunkItem, Row> rows = [];
     bool building, rescanQueued;
+    readonly SegmentTabs cats = new();
+    JunkCategory active = JunkCategory.Disk;
 
     public override string Title => "Cleaner";
+    protected override int TopHeight => this.S(48);
 
     public CleanerPage()
     {
+        SetTop(cats);
+        UpdateTabs();
+        cats.ActiveChanged += i => ShowCategory((JunkCategory)i);
         List.ShowBars = true;
         List.EmptyText = "Finding junk on this PC...";
         AddSelectAll();
@@ -256,9 +268,34 @@ public sealed class CleanerPage : Page
                 Locked = !allowed, Warn = allowed ? null : "Needs admin, hit Run as admin to clean this",
             };
         }
-        List.Rows = items.Select(i => rows[i]).ToList();
+        List.Rows = items.Where(i => i.Category == active).Select(i => rows[i]).ToList();
         building = false;
+        UpdateTabs();
     }
+
+    /// <summary>Disk / Browser / Driver / Windows tabs, each with how much junk it found. Ticks in every tab get cleaned.</summary>
+    void ShowCategory(JunkCategory c)
+    {
+        active = c;
+        List.Rows = items.Where(i => i.Category == c).Select(i => rows[i]).ToList();
+        List.EmptyText = items.Count == 0 ? "Finding junk on this PC..." : "Nothing like this on this PC";
+        if (Ready) ApplySort();
+        List.ScrollToTop();
+        OnSelectionChanged();
+    }
+
+    void UpdateTabs()
+    {
+        cats.Items = Enum.GetValues<JunkCategory>().Select(c =>
+        {
+            var mine = items.Where(i => i.Category == c && Allowed(i)).ToList();
+            string note = items.Count == 0 || items.Any(i => i.Category == c && rows[i].Pending) ? "" : Report.Fmt(mine.Sum(i => i.LastSize));
+            return (c.ToString(), note);
+        }).ToList();
+        cats.Invalidate();
+    }
+
+    public override void ShotPrep(string arg) { if (int.TryParse(arg, out var i)) cats.Select(i); }
 
     void SyncRows()
     {
@@ -271,6 +308,7 @@ public sealed class CleanerPage : Page
             r.Dim = it.LastBlocker != null;
             r.Warn = it.LastBlocker != null ? $"{AppName(it.LastBlocker)} is open, close it to clean this" : null;
         }
+        UpdateTabs();
     }
 
     static string AppName(string p) => p switch
@@ -351,7 +389,7 @@ public sealed class StartupPage : Page
         List.EmptyText = "Loading startup apps...";
         List.Toggled += OnToggled;
         AddSort();
-        AddButton("Refresh", false, RefreshAsync);
+        AddButton("Rescan", false, RefreshAsync);
         Subtitle = "Apps that open when Windows starts";
     }
 
@@ -427,7 +465,7 @@ public sealed class UpdatesPage : Page
         List.EmptyText = "Checking for updates...";
         AddSelectAll();
         AddSort();
-        AddButton("Check again", false, RefreshAsync);
+        AddButton("Rescan", false, RefreshAsync);
         AddButton("Update selected", true, UpdateAsync);
         Subtitle = "Outdated apps, updated through winget";
         HeroValue = "...";
@@ -489,11 +527,12 @@ public sealed class UpdatesPage : Page
         var picked = List.Rows.Where(r => r.Selected).ToList();
         if (picked.Count == 0) { Status.Text = "Nothing ticked"; return; }
         using (var dlg = new ConfirmDialog($"Update {picked.Count} app{(picked.Count == 1 ? "" : "s")}?",
-                   "Close those apps first. Some installers will ask for admin permission.", null, "Update"))
+                   "Close those apps first. If one fails, it tries other ways, some ask for admin or open the app's installer.", null, "Update"))
             if (dlg.ShowDialog(FindForm()) != DialogResult.Yes) return;
 
         SetBusy(true);
         int ok = 0;
+        bool reboot = false;
         Log($"--- Updates {DateTime.Now:yyyy-MM-dd HH:mm} ---");
         foreach (var row in picked)
         {
@@ -503,15 +542,22 @@ public sealed class UpdatesPage : Page
             row.Sub = "Updating...";
             List.Invalidate();
             Status.Text = $"Updating {u.Name}...";
-            string last = "";
-            bool success = await Task.Run(() => Winget.Upgrade(u.Id, line => last = line));
+            var status = new Progress<string>(s => { Status.Text = $"{u.Name}: {s}"; row.Sub = s; List.Invalidate(); });
+            var log = new Progress<string>(Log);
+            var res = await Task.Run(() => Winget.UpgradeSmart(u.Id, ((IProgress<string>)status).Report, ((IProgress<string>)log).Report, Util.IsAdmin));
             row.Pending = false;
             row.Sub = u.Id;
-            if (success) { ok++; row.Selected = false; row.Right = $"Updated to {u.Available}"; row.Dim = true; row.Locked = true; Log($"{u.Name}: updated to {u.Available}"); }
-            else { row.Warn = "Update failed, see log"; Log($"{u.Name}: failed. {last}"); }
+            reboot |= res.Reboot;
+            if (res.Ok)
+            {
+                ok++; row.Selected = false; row.Right = $"Updated to {u.Available}"; row.Dim = true; row.Locked = true;
+                Log($"{u.Name}: updated to {u.Available}" + (res.How != null ? $", worked {res.How}" : "") + (res.Reboot ? ", restart to finish" : ""));
+            }
+            else { row.Warn = $"Update failed, {res.Why}"; Log($"{u.Name}: failed, {res.Why}"); }
             List.Invalidate();
         }
-        Status.Text = $"Updated {ok} of {picked.Count}. Hit Check again to refresh the list.";
+        if (reboot) Log("Restart your PC to finish some updates");
+        Status.Text = $"Updated {ok} of {picked.Count}. Hit Rescan to refresh the list.";
         Badge = ok > 0 ? $"Updated {ok} app{(ok == 1 ? "" : "s")}" : null;
         SetBusy(false);
         RaiseChanged();
@@ -612,7 +658,7 @@ public sealed class DiskHealthPage : Page
         List.ShowBars = true;
         List.EmptyText = "Reading your disks...";
         AddSort();
-        AddButton("Recheck", false, RefreshAsync);
+        AddButton("Rescan", false, RefreshAsync);
         Subtitle = Util.IsAdmin ? "Your disks, health from Windows" : "Your disks. Run as admin to see temperature and wear";
         HeroValue = "...";
         HeroLabel = "checking disks";
@@ -720,37 +766,46 @@ public sealed class DriverUpdatesPage : Page
         List.EmptyText = "Checking Windows Update for drivers...";
         AddSelectAll();
         AddSort();
-        AddButton("Check again", false, RefreshAsync);
+        AddButton("Rescan", false, RefreshAsync);
         AddButton("Install selected", true, InstallAsync);
-        Subtitle = "Driver updates from Windows Update";
+        Subtitle = "Driver updates from Windows Update, plus Device Manager problems";
         HeroValue = "...";
         HeroLabel = "checking drivers";
     }
 
+    static string ClassOf(Row r) => r.Tag switch { DriverUpdate d => d.Class, ProblemDevice p => p.Class, _ => "" };
+    static DateTime? DateOf(Row r) => r.Tag is DriverUpdate d ? d.Date : DateTime.MaxValue;   // device problems on top
+
     protected override List<(string, Comparison<Row>)> SortOptions =>
     [
         ("Name", ByTitle),
-        ("Type", (a, b) => string.Compare(((DriverUpdate)a.Tag!).Class, ((DriverUpdate)b.Tag!).Class, StringComparison.OrdinalIgnoreCase) is var c and not 0 ? c : ByTitle(a, b)),
-        ("Newest", (a, b) => Nullable.Compare(((DriverUpdate)b.Tag!).Date, ((DriverUpdate)a.Tag!).Date)),
+        ("Type", (a, b) => string.Compare(ClassOf(a), ClassOf(b), StringComparison.OrdinalIgnoreCase) is var c and not 0 ? c : ByTitle(a, b)),
+        ("Newest", (a, b) => Nullable.Compare(DateOf(b), DateOf(a))),
     ];
 
     string? error;
+    int Updates => List.Rows.Count(r => !r.Dim && r.Tag is DriverUpdate);
+    int Problems => List.Rows.Count(r => !r.Dim && r.Tag is ProblemDevice);
 
     public override HealthCheck? CheckHealth()
     {
         {
-            int n = List.Rows.Count(r => !r.Dim);
-            if (error != null) return new("Driver updates", "Couldn't check Windows Update", 0, 0, Ready);
-            return HealthScore.Level("Driver updates", n == 0 ? "Your drivers are up to date" : $"{n} driver update{(n == 1 ? "" : "s")} available", HealthScore.DriverPenalty(n), Ready);
+            int n = Updates, p = Problems;
+            if (error != null && p == 0) return new("Driver updates", "Couldn't check Windows Update", 0, 0, Ready);
+            string detail = n + p == 0 ? "Your drivers are up to date"
+                : string.Join(", ", new[] { n > 0 ? $"{n} driver update{(n == 1 ? "" : "s")} available" : "", p > 0 ? $"{p} device{(p == 1 ? "" : "s")} not working" : "" }.Where(s => s.Length > 0));
+            return HealthScore.Level("Driver updates", detail, HealthScore.DriverPenalty(n + p), Ready);
         }
     }
 
     void UpdateHero()
     {
-        int n = List.Rows.Count(r => !r.Dim);
-        HeroValue = n.ToString();
-        HeroLabel = n == 0 ? "drivers are up to date" : $"driver update{(n == 1 ? "" : "s")} available, {List.Rows.Count(r => r.Selected)} selected";
-        Count = n > 0 ? n : null;
+        int n = Updates, p = Problems;
+        HeroValue = (n + p).ToString();
+        HeroLabel = n + p == 0 ? "drivers are up to date"
+            : (p > 0 ? $"{n} update{(n == 1 ? "" : "s")}, {p} device problem{(p == 1 ? "" : "s")}" : $"driver update{(n == 1 ? "" : "s")} available")
+              + $", {List.Rows.Count(r => r.Selected)} selected";
+        Count = n + p > 0 ? n + p : null;
     }
 
     protected override void OnSelectionChanged() { UpdateHero(); base.OnSelectionChanged(); }
@@ -764,11 +819,12 @@ public sealed class DriverUpdatesPage : Page
     {
         SetBusy(true);
         List.Rows = [];
-        List.EmptyText = "Checking Windows Update for drivers... (can take a minute)";
+        List.EmptyText = "Checking Windows Update and Device Manager... (can take a minute)";
         HeroValue = "...";
         HeroLabel = "checking drivers";
         Status.Text = "Asking Windows Update...";
         RaiseChanged();
+        var problemsTask = Task.Run(() => { try { return DeviceManager.Problems(); } catch { return []; } });
         List<DriverUpdate> found = [];
         error = null;
         try
@@ -782,14 +838,27 @@ public sealed class DriverUpdatesPage : Page
             }
         }
         catch (Exception e) { error = "Couldn't reach Windows Update: " + e.Message; }
+        var problems = await problemsTask;
 
-        List.Rows = found.Select(d => new Row
+        // A Windows Update driver made for a broken device says so
+        string? FixesFor(DriverUpdate d) => d.HardwareId.Length == 0 ? null
+            : problems.FirstOrDefault(p => p.HardwareIds.Contains(d.HardwareId, StringComparer.OrdinalIgnoreCase))?.Name;
+
+        var rows = problems.Select(p => new Row
         {
-            Tag = d, Title = d.Name, Sub = Describe(d),
+            Tag = p, Title = p.Name, Right = "Not working", RightColor = Theme.Warning,
+            Sub = found.Any(d => FixesFor(d) == p.Name) ? "Windows Update has a driver for it, it's in this list" : $"{p.Class}  ·  Device Manager code {p.Code}",
+            Warn = Util.IsAdmin ? $"Device Manager: it {DeviceManager.Explain(p.Code)}" : "Not working, hit Run as admin to fix",
+            Locked = !Util.IsAdmin, Selected = Util.IsAdmin,
+        }).ToList();
+        rows.AddRange(found.Select(d => new Row
+        {
+            Tag = d, Title = d.Name, Sub = (FixesFor(d) is { } fixes ? $"Fixes {fixes}  ·  " : "") + Describe(d),
             Right = d.Installed != null && d.NewVersion != null ? $"{d.Installed}  →  {d.NewVersion}" : d.NewVersion ?? "",
             Locked = !Util.IsAdmin, Warn = Util.IsAdmin ? null : "Needs admin, hit Run as admin to install",
-        }).ToList();
-        List.EmptyText = error ?? "Your drivers are up to date";
+        }));
+        List.Rows = rows;
+        List.EmptyText = error ?? "Your drivers are up to date and every device works";
         List.ScrollToTop();
         Status.Text = error ?? "";
         AutoSort();
@@ -802,47 +871,79 @@ public sealed class DriverUpdatesPage : Page
     {
         var picked = List.Rows.Where(r => r.Selected && !r.Locked).ToList();
         if (picked.Count == 0) { Status.Text = Util.IsAdmin ? "Nothing ticked" : "Installing drivers needs admin, hit Run as admin"; return; }
-        using (var dlg = new ConfirmDialog($"Install {picked.Count} driver{(picked.Count == 1 ? "" : "s")}?",
-                   "Windows Update downloads and installs them. Your screen may flicker, and some need a restart.", null, "Install"))
+        var drivers = picked.Where(r => r.Tag is DriverUpdate).ToList();
+        var devices = picked.Where(r => r.Tag is ProblemDevice).ToList();
+        string what = string.Join(" and ", new[]
+        {
+            drivers.Count > 0 ? $"{drivers.Count} driver{(drivers.Count == 1 ? "" : "s")}" : "",
+            devices.Count > 0 ? $"fix {devices.Count} device{(devices.Count == 1 ? "" : "s")}" : "",
+        }.Where(s => s.Length > 0));
+        using (var dlg = new ConfirmDialog(drivers.Count > 0 ? $"Install {what}?" : $"Try to {what}?",
+                   "Windows installs the drivers. Broken devices get Device Manager's scan for a driver. Your screen may flicker, some need a restart.", null, "Install"))
             if (dlg.ShowDialog(FindForm()) != DialogResult.Yes) return;
 
         SetBusy(true);
         foreach (var r in picked) { r.Pending = true; r.Warn = null; }
         List.Invalidate();
-        Status.Text = "Downloading and installing... (can take a few minutes)";
         Log($"--- Drivers {DateTime.Now:yyyy-MM-dd HH:mm} ---");
-        try
+        int ok = 0;
+        bool reboot = false;
+        if (drivers.Count > 0)
         {
-            var ids = picked.Select(r => ((DriverUpdate)r.Tag!).Id).ToList();
-            var (results, reboot) = await Util.OnSta(() => Drivers.Install(ids));
-            int ok = 0;
-            foreach (var r in picked)
+            Status.Text = "Downloading and installing... (can take a few minutes)";
+            try
             {
-                var d = (DriverUpdate)r.Tag!;
-                var res = results.FirstOrDefault(x => x.Id == d.Id);
-                r.Pending = false;
-                if (res?.Ok == true)
+                var ids = drivers.Select(r => ((DriverUpdate)r.Tag!).Id).ToList();
+                var (results, rb) = await Util.OnSta(() => Drivers.Install(ids));
+                reboot = rb;
+                foreach (var r in drivers)
                 {
-                    ok++;
-                    r.Selected = false; r.Dim = true; r.Locked = true; r.Right = "Installed";
-                    Log($"{d.Name}: installed {d.NewVersion}");
-                }
-                else
-                {
-                    r.Warn = res?.Code == -1 ? "No longer offered, hit Check again" : "Install failed, see log";
-                    Log($"{d.Name}: failed (Windows Update code {res?.Code})");
+                    var d = (DriverUpdate)r.Tag!;
+                    var res = results.FirstOrDefault(x => x.Id == d.Id);
+                    r.Pending = false;
+                    if (res?.Ok == true)
+                    {
+                        ok++;
+                        r.Selected = false; r.Dim = true; r.Locked = true; r.Right = "Installed";
+                        Log($"{d.Name}: installed {d.NewVersion}");
+                    }
+                    else
+                    {
+                        r.Warn = res?.Code == -1 ? "No longer offered, hit Rescan" : "Install failed, see log";
+                        Log($"{d.Name}: failed (Windows Update code {res?.Code})");
+                    }
                 }
             }
-            if (reboot) Log("Restart your PC to finish installing drivers");
-            Status.Text = $"Installed {ok} of {picked.Count}." + (reboot ? " Restart your PC to finish." : "");
-            Badge = ok > 0 ? $"Installed {ok} driver{(ok == 1 ? "" : "s")}" : null;
+            catch (Exception e)
+            {
+                foreach (var r in drivers) { r.Pending = false; r.Warn = "Install failed, see log"; }
+                Log("Driver install failed: " + e.Message);
+            }
+            List.Invalidate();
         }
-        catch (Exception e)
+        foreach (var r in devices)
         {
-            foreach (var r in picked) { r.Pending = false; r.Warn = "Install failed, see log"; }
-            Log("Driver install failed: " + e.Message);
-            Status.Text = "Install failed, details in the log";
+            var p = (ProblemDevice)r.Tag!;
+            Status.Text = $"Fixing {p.Name}...";
+            var code = await Task.Run(() => DeviceManager.Fix(p.InstanceId));
+            r.Pending = false;
+            if (code == null) { r.Warn = "Scanned it, hit Rescan to see if it works now"; Log($"{p.Name}: scanned, couldn't read its state after"); }
+            else if (code == 0)
+            {
+                ok++;
+                r.Selected = false; r.Dim = true; r.Locked = true; r.Right = "Working"; r.RightColor = Theme.Good;
+                Log($"{p.Name}: working now");
+            }
+            else
+            {
+                r.Warn = $"Still not working, it {DeviceManager.Explain(code.Value)}. Try the maker's website";
+                Log($"{p.Name}: still not working (code {code})");
+            }
+            List.Invalidate();
         }
+        if (reboot) Log("Restart your PC to finish installing drivers");
+        Status.Text = $"Done, {ok} of {picked.Count} worked." + (reboot ? " Restart your PC to finish." : "");
+        Badge = ok > 0 ? $"Fixed {ok} driver{(ok == 1 ? "" : "s")}" : null;
         SetBusy(false);
         UpdateHero();
         RaiseChanged();

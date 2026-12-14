@@ -74,6 +74,14 @@ public static class BigFiles
         return list;
     }
 
+    /// <summary>Files that share a folder go together (2 or more), the rest stay on their own. Biggest first.</summary>
+    public static List<(string? Folder, List<BigFile> Files)> Group(IEnumerable<BigFile> files) =>
+        files.GroupBy(f => System.IO.Path.GetDirectoryName(f.Path) ?? "", StringComparer.OrdinalIgnoreCase)
+            .SelectMany(g => g.Count() >= 2
+                ? [((string?)g.Key, g.OrderByDescending(f => f.Size).ToList())]
+                : g.Select(f => ((string?)null, new List<BigFile> { f })))
+            .OrderByDescending(x => x.Item2.Sum(f => f.Size)).ToList();
+
     public static string KindOf(string path) => System.IO.Path.GetExtension(path).ToLowerInvariant() switch
     {
         ".mp4" or ".mkv" or ".mov" or ".avi" or ".wmv" or ".webm" or ".m4v" or ".ts" or ".flv" => "Video",
@@ -403,5 +411,77 @@ public static class WhatsNew
             else list.Add((false, line.TrimStart('#').Trim()));
         }
         return list;
+    }
+}
+
+// ---------------- Search ----------------
+
+/// <summary>Forgiving name search: word starts, letters stuck together, small typos, initials ("ae" finds After Effects).</summary>
+public static class Fuzzy
+{
+    static string[] Words(string s) =>
+        new string(s.ToLowerInvariant().Select(c => char.IsLetterOrDigit(c) ? c : ' ').ToArray()).Split(' ', StringSplitOptions.RemoveEmptyEntries);
+
+    /// <summary>0 = no match, higher = better.</summary>
+    public static int Score(string query, string text)
+    {
+        var qw = Words(query);
+        if (qw.Length == 0) return 1;
+        var tw = Words(text);
+        if (tw.Length == 0) return 0;
+        string qs = string.Join(' ', qw), ts = string.Join(' ', tw), q = string.Concat(qw), t = string.Concat(tw);
+        if (ts.StartsWith(qs)) return 100;
+        if (ts.Contains(qs)) return 90;
+        if (t.Contains(q)) return 80;   // "visualstudio", "obsstudio"
+
+        int total = 0;
+        foreach (var w in qw)
+        {
+            int best = 0;
+            foreach (var x in tw)
+            {
+                if (x.StartsWith(w)) best = Math.Max(best, 70);
+                else if (w.Length >= 2 && x.Contains(w)) best = Math.Max(best, 55);
+                else if (w.Length >= 4 && Typos(w, x) <= (w.Length >= 7 ? 2 : 1)) best = Math.Max(best, 45);
+            }
+            if (best == 0) { total = 0; break; }
+            total += best;
+        }
+        if (total > 0) return total / qw.Length;
+
+        if (q.Length >= 2 && string.Concat(tw.Select(x => x[0])).Contains(q)) return 50;   // initials: "ae" -> Adobe After Effects
+        if (q.Length >= 4 && InOrder(q, t)) return 30;   // "vscode" -> visual studio code
+        return 0;
+    }
+
+    /// <summary>Typos between a word and a name word (or the start of it, so half-typed words count).</summary>
+    public static int Typos(string a, string b) => Math.Min(Edits(a, b), b.Length > a.Length ? Edits(a, b[..a.Length]) : int.MaxValue);
+
+    /// <summary>Edit distance where swapping two letters counts as one.</summary>
+    static int Edits(string a, string b)
+    {
+        var d = new int[a.Length + 1, b.Length + 1];
+        for (int i = 0; i <= a.Length; i++) d[i, 0] = i;
+        for (int j = 0; j <= b.Length; j++) d[0, j] = j;
+        for (int i = 1; i <= a.Length; i++)
+            for (int j = 1; j <= b.Length; j++)
+            {
+                int cost = a[i - 1] == b[j - 1] ? 0 : 1;
+                d[i, j] = Math.Min(Math.Min(d[i - 1, j] + 1, d[i, j - 1] + 1), d[i - 1, j - 1] + cost);
+                if (i > 1 && j > 1 && a[i - 1] == b[j - 2] && a[i - 2] == b[j - 1]) d[i, j] = Math.Min(d[i, j], d[i - 2, j - 2] + 1);
+            }
+        return d[a.Length, b.Length];
+    }
+
+    /// <summary>All letters of q show up in t in order, not spread too far apart.</summary>
+    static bool InOrder(string q, string t)
+    {
+        for (int start = t.IndexOf(q[0]); start >= 0; start = t.IndexOf(q[0], start + 1))
+        {
+            int j = start, k = 0;
+            for (; j < t.Length && k < q.Length; j++) if (t[j] == q[k]) k++;
+            if (k == q.Length && j - start <= q.Length * 3) return true;
+        }
+        return false;
     }
 }

@@ -16,6 +16,9 @@ public sealed class Row
     public bool Locked { get; set; }          // can't be toggled
     public Color? RightColor { get; set; }    // e.g. green "Healthy"
     public Color? BarColor { get; set; }      // e.g. amber when a disk is nearly full
+    /// <summary>A folder group (Big Files): ticking it ticks all of these, clicking its name opens it.</summary>
+    public List<Row>? Children { get; set; }
+    public bool Expanded { get; set; }
 }
 
 public enum RowMode { Check, Switch, Plain }   // Plain = info rows, nothing to toggle
@@ -30,19 +33,35 @@ public sealed class RowList : PaintedControl
     public event Action<Row>? Toggled;
     public bool Clickable { get; set; }       // Plain rows that open something (Home tab)
     public event Action<Row>? Clicked;
+    /// <summary>Busy: nothing can be ticked or clicked, but the list still scrolls.</summary>
+    public bool Frozen { get; set; }
 
-    bool Hoverable(Row r) => Enabled && !r.Locked && (Mode != RowMode.Plain || Clickable);
+    bool Hoverable(Row r) => Enabled && !Frozen && !r.Locked && (Mode != RowMode.Plain || Clickable);
+
+    /// <summary>Rows as shown: open groups list their files under them.</summary>
+    List<(Row Row, bool Child)> Shown()
+    {
+        var list = new List<(Row, bool)>(Rows.Count);
+        foreach (var r in Rows)
+        {
+            list.Add((r, false));
+            if (r.Children != null && r.Expanded) foreach (var c in r.Children) list.Add((c, true));
+        }
+        return list;
+    }
+
+    int Indent => this.S(28);
 
     int scroll, hover = -1;
     int RowH => this.S(56);
     int Pad => this.S(8);
-    int MaxScroll => Math.Max(0, Rows.Count * RowH + Pad * 2 - Height);
+    int MaxScroll => Math.Max(0, Shown().Count * RowH + Pad * 2 - Height);
 
     int IndexAt(Point p)
     {
         int y = p.Y + scroll - Pad;
         int i = y / RowH;
-        return y >= 0 && i < Rows.Count ? i : -1;
+        return y >= 0 && i < Shown().Count ? i : -1;
     }
 
     public void ScrollToTop() { scroll = 0; Invalidate(); }
@@ -62,7 +81,7 @@ public sealed class RowList : PaintedControl
         if (i != hover)
         {
             hover = i;
-            Cursor = i >= 0 && Hoverable(Rows[i]) ? Cursors.Hand : Cursors.Default;
+            Cursor = i >= 0 && Hoverable(Shown()[i].Row) ? Cursors.Hand : Cursors.Default;
             Invalidate();
         }
     }
@@ -72,10 +91,31 @@ public sealed class RowList : PaintedControl
     protected override void OnMouseClick(MouseEventArgs e)
     {
         int i = IndexAt(e.Location);
-        if (i >= 0 && Mode == RowMode.Plain && Clickable && Enabled) { Clicked?.Invoke(Rows[i]); return; }
-        if (!Enabled || Mode == RowMode.Plain || i < 0 || Rows[i].Locked || Rows[i].Pending) return;
-        Rows[i].Selected = !Rows[i].Selected;
-        Toggled?.Invoke(Rows[i]);
+        if (i < 0 || !Enabled || Frozen) return;
+        var (row, child) = Shown()[i];
+        if (Mode == RowMode.Plain) { if (Clickable) Clicked?.Invoke(row); return; }
+        if (row.Locked || row.Pending) return;
+        if (row.Children != null && e.X > this.S(50))   // folder name: open or close it
+        {
+            row.Expanded = !row.Expanded;
+            scroll = Math.Clamp(scroll, 0, MaxScroll);
+            hover = IndexAt(e.Location);
+            Invalidate();
+            return;
+        }
+        if (row.Children != null)
+        {
+            bool on = !row.Children.Where(c => !c.Locked).All(c => c.Selected);
+            foreach (var c in row.Children) if (!c.Locked) c.Selected = on;
+            row.Selected = on;
+        }
+        else
+        {
+            row.Selected = !row.Selected;
+            if (child && Rows.FirstOrDefault(g => g.Children?.Contains(row) == true) is { } group)
+                group.Selected = group.Children!.All(c => c.Selected);
+        }
+        Toggled?.Invoke(row);
         Invalidate();
     }
 
@@ -97,29 +137,38 @@ public sealed class RowList : PaintedControl
             return;
         }
 
+        var shown = Shown();
         int right = Width - this.S(22);
-        int rightW = Math.Clamp(Rows.Max(r => TextRenderer.MeasureText(r.Right, Theme.Name).Width) + this.S(6), this.S(70), this.S(300));
+        int rightW = Math.Clamp(shown.Max(r => TextRenderer.MeasureText(r.Row.Right, Theme.Name).Width) + this.S(6), this.S(70), this.S(300));
         int switchW = this.S(44), switchH = this.S(24);
-        int textX = Mode == RowMode.Check ? this.S(56) : this.S(22);
+        int baseX = Mode == RowMode.Check ? this.S(56) : this.S(22);
         int rightEdge = Mode == RowMode.Switch ? right - switchW - this.S(16) : right;   // where right text ends
         int barW = ShowBars ? Math.Min(this.S(170), Width / 4) : 0;
-        int textW = rightEdge - rightW - (ShowBars ? barW + this.S(16) : 0) - this.S(20) - textX;
 
-        for (int i = 0; i < Rows.Count; i++)
+        for (int i = 0; i < shown.Count; i++)
         {
             int top = Pad + i * RowH - scroll;
             if (top + RowH < 0 || top > Height) continue;
-            var row = Rows[i];
+            var (row, child) = shown[i];
             bool dim = row.Dim || row.Locked;
+            int indent = child ? Indent : 0;
+            int textX = baseX + indent;
 
             if (i == hover && Hoverable(row))
                 Theme.FillRound(g, Theme.CardHover, new RectangleF(this.S(6), top + 1, Width - this.S(12), RowH - 2), this.S(10));
-            else if (i > 0 && (i - 1 != hover || !Hoverable(Rows[i - 1])))
+            else if (i > 0 && (i - 1 != hover || !Hoverable(shown[i - 1].Row)))
                 using (var pen = new Pen(Theme.Divider, 1)) g.DrawLine(pen, textX, top, right, top);
 
             if (Mode == RowMode.Plain) { }
-            else if (Mode == RowMode.Check) DrawCheck(g, row, new RectangleF(this.S(20), top + (RowH - this.S(20)) / 2f, this.S(20), this.S(20)));
+            else if (Mode == RowMode.Check) DrawCheck(g, row, new RectangleF(this.S(20) + indent, top + (RowH - this.S(20)) / 2f, this.S(20), this.S(20)));
             else DrawSwitch(g, row, new RectangleF(right - switchW, top + (RowH - switchH) / 2f, switchW, switchH));
+
+            if (row.Children != null)   // folder group: arrow before the name
+            {
+                Theme.Glyph(g, row.Expanded ? "" : "", Theme.TextSecondary, new Rectangle(textX - this.S(4), top + this.S(8), this.S(22), this.S(22)));
+                textX += this.S(22);
+            }
+            int textW = rightEdge - rightW - (ShowBars ? barW + this.S(16) : 0) - this.S(20) - textX;
 
             Theme.Text(g, row.Title, Theme.Name, dim ? Theme.TextSecondary : Theme.TextPrimary,
                 new Rectangle(textX, top + this.S(8), textW, this.S(22)), TextFormatFlags.VerticalCenter);
@@ -138,8 +187,9 @@ public sealed class RowList : PaintedControl
             {
                 var bar = new RectangleF(rightEdge - rightW - this.S(16) - barW, top + RowH / 2f - this.S(4), barW, this.S(8));
                 Theme.FillRound(g, Theme.Track, bar, this.S(4));
+                bool on = row.Selected || row.Children?.Any(c => c.Selected) == true;
                 if (!row.Pending && row.Bar > 0)
-                    Theme.FillRound(g, row.BarColor ?? (row.Selected && !row.Dim ? Theme.Accent : Theme.BarIdle),
+                    Theme.FillRound(g, row.BarColor ?? (on && !row.Dim ? Theme.Accent : Theme.BarIdle),
                         new RectangleF(bar.X, bar.Y, Math.Max(bar.Height, barW * row.Bar), bar.Height), this.S(4));
             }
             var rightText = row.Pending ? "..." : row.Right;
@@ -149,7 +199,7 @@ public sealed class RowList : PaintedControl
 
         if (MaxScroll > 0)
         {
-            int content = Rows.Count * RowH + Pad * 2;
+            int content = shown.Count * RowH + Pad * 2;
             float th = Math.Max(this.S(30), Height * (float)Height / content);
             float ty = (Height - th) * scroll / MaxScroll;
             Theme.FillRound(g, Theme.Thumb, new RectangleF(Width - this.S(9), ty + this.S(6), this.S(4), th - this.S(12)), this.S(2));
@@ -160,6 +210,13 @@ public sealed class RowList : PaintedControl
     void DrawCheck(Graphics g, Row row, RectangleF cr)
     {
         float cb = cr.Width;
+        if (!row.Selected && row.Children?.Any(c => c.Selected) == true)   // some files in the folder ticked
+        {
+            Theme.FillRound(g, Theme.Accent, cr, this.S(6));
+            using var dash = new Pen(Color.White, this.S(2.2f)) { StartCap = LineCap.Round, EndCap = LineCap.Round };
+            g.DrawLine(dash, cr.X + cb * 0.28f, cr.Y + cb / 2, cr.X + cb * 0.72f, cr.Y + cb / 2);
+            return;
+        }
         if (row.Selected)
         {
             Theme.FillRound(g, row.Locked ? Theme.AccentMuted : Theme.Accent, cr, this.S(6));

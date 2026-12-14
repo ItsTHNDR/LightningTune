@@ -342,6 +342,90 @@ static class SelfTest
                   && WhatsNew.ShouldShow("0.1.3", new Version(0, 1, 4), false) && !WhatsNew.ShouldShow("0.1.4", new Version(0, 1, 4), false),
                 "what's new: shows once after an update or a newer version");
 
+            // v0.1.5: themes
+            static double Lum(Color c) { double L(int v) { double s = v / 255.0; return s <= 0.03928 ? s / 12.92 : Math.Pow((s + 0.055) / 1.055, 2.4); } return 0.2126 * L(c.R) + 0.7152 * L(c.G) + 0.0722 * L(c.B); }
+            static double Contrast(Color a, Color b) { double x = Lum(a), y = Lum(b); return (Math.Max(x, y) + 0.05) / (Math.Min(x, y) + 0.05); }
+            Check(Themes.All.Length == 12 && Themes.All.Count(t => t.Dark) == 8 && Themes.All.Count(t => !t.Dark) == 4, "themes: 12 themes, 8 dark and 4 light");
+            var weak = Themes.All.Where(t => Contrast(Color.White, Theme.Hex(t.AccentButton)) < 3.5 || Contrast(Theme.Hex(t.TextPrimary), Theme.Hex(t.Window)) < 7
+                                          || Contrast(Theme.Hex(t.TextSecondary), Theme.Hex(t.Card)) < 3).Select(t => t.Name).ToList();
+            Check(weak.Count == 0, "themes: text and buttons readable in every theme" + (weak.Count > 0 ? " (weak: " + string.Join(", ", weak) + ")" : ""));
+
+            // v0.1.5: Uninstaller search
+            Check(Fuzzy.Score("chrome", "Google Chrome") > 0 && Fuzzy.Score("discrod", "Discord") > 0 && Fuzzy.Score("vscode", "Microsoft Visual Studio Code") > 0
+                  && Fuzzy.Score("ae", "Adobe After Effects 2021") > 0 && Fuzzy.Score("blendr", "Blender") > 0 && Fuzzy.Score("obs", "OBS Studio") > 0,
+                "search: finds apps from partial names, typos and initials");
+            Check(Fuzzy.Score("zzzz", "Steam") == 0 && Fuzzy.Score("photoshop", "Blender") == 0 && Fuzzy.Score("chrome", "Google Chrome") > Fuzzy.Score("chrmoe", "Google Chrome"),
+                "search: unrelated names don't match, exact beats typo");
+
+            // v0.1.5: Big Files folder groups
+            var gfiles = new List<BigFile> { new(@"C:\g\a.tfc", 500, DateTime.Now), new(@"C:\g\b.tfc", 400, DateTime.Now), new(@"C:\v\clip.mp4", 800, DateTime.Now) };
+            var groups = BigFiles.Group(gfiles);
+            Check(groups.Count == 2 && groups[0].Folder == @"C:\g" && groups[0].Files.Count == 2 && groups[1].Folder == null && groups[1].Files[0].Path.EndsWith("clip.mp4"),
+                "big files: files in the same folder grouped, biggest group first");
+
+            // v0.1.5: App Updates retries
+            Check(Winget.Classify(0, "") == UpgradeProblem.None && Winget.Classify(unchecked((int)0x8A150101), "") == UpgradeProblem.InUse
+                  && Winget.Classify(1, "Installer hash does not match") == UpgradeProblem.HashMismatch
+                  && Winget.Classify(1, "A newer version was found, but the install technology is different") == UpgradeProblem.InstallTech
+                  && Winget.Classify(1603, "Installer failed with exit code: 1603") == UpgradeProblem.Other && Winget.Classify(1223, "") == UpgradeProblem.Cancelled,
+                "app updates: failures sorted by cause");
+            var planOther = Winget.Plan("A.B", UpgradeProblem.Other, isAdmin: false);
+            var planAdmin = Winget.Plan("A.B", UpgradeProblem.Other, isAdmin: true);
+            var planHash = Winget.Plan("A.B", UpgradeProblem.HashMismatch, isAdmin: false);
+            Check(planOther.Count == 4 && planOther.Any(s => s.Elevated) && planOther.Any(s => s.Args.Contains("--uninstall-previous")) && planOther.Last().Args.Contains("--interactive")
+                  && !planAdmin.Any(s => s.Elevated) && planHash.Count == 1 && planHash[0].RefreshList
+                  && Winget.Plan("A.B", UpgradeProblem.InUse, false).Count == 0 && Winget.Plan("A.B", UpgradeProblem.Cancelled, false).Count == 0,
+                "app updates: retries fit the problem, none when the app is open or you cancelled");
+            Check(new[] { planOther, planAdmin, planHash }.SelectMany(x => x).All(s => !s.Args.Contains("ignore-security-hash")), "app updates: never skips the installer checksum");
+
+            // v0.1.5: Device Manager
+            var devs = DeviceManager.Parse("""[{"Name":"Wi-Fi","DeviceID":"PCI\\VEN_1","PNPClass":"Net","ConfigManagerErrorCode":28,"HardwareID":["PCI\\VEN_1&DEV_2","PCI\\VEN_1"]},{"Name":"Off","DeviceID":"X\\1","ConfigManagerErrorCode":22},{"Name":"Gone","DeviceID":"X\\2","ConfigManagerErrorCode":45},{"Name":"Cam","DeviceID":"USB\\C","PNPClass":"Camera","ConfigManagerErrorCode":43,"HardwareID":"USB\\VID_1"}]""");
+            Check(devs.Count == 2 && devs[0].Class == "Network" && devs[0].HardwareIds.Count == 2 && devs[1].HardwareIds.SequenceEqual([@"USB\VID_1"])
+                  && DeviceManager.Explain(28) == "has no driver" && DeviceManager.Parse("").Count == 0,
+                "drivers: Device Manager problems read, turned-off and unplugged devices left out");
+
+            // v0.1.5: new Cleaner spots (sandbox only)
+            var lg = P(root, "applogs");
+            var older = DateTime.Now.AddDays(-10);
+            Make(P(lg, "App", "logs"), "old.log", older);
+            Make(P(lg, "App", "logs"), "new.log", DateTime.Now);
+            Make(P(lg, "App", "logs"), "old.dat", older);
+            Make(P(lg, "App", "logs", "MeasuredBoot"), "boot.log", older);
+            Make(P(lg, "Deep", "a", "b", "c", "d", "logs"), "deep.log", older);
+            Make(P(lg, "App", "tmp"), "work.blend", older);
+            Make(P(lg, "App", "tmp"), "x.bin", older);
+            var foundLogs = Catalog.FindAppFolders(["logs", "log"], 3, [lg]);
+            Check(foundLogs.Count == 1 && foundLogs[0].EndsWith(P("App", "logs")), "cleaner: app log folders found, not too deep");
+            var logItem = new OldFilesItem { Name = "logs", Folders = [P(lg, "App", "logs")], Extensions = [".log"], SkipFolders = ["MeasuredBoot"], MinAge = TimeSpan.FromDays(7) };
+            Check(logItem.Measure() == 1000, $"cleaner: only old log files counted (got {logItem.Measure()})");
+            var lr = logItem.Clean();
+            Check(lr.FreedBytes == 1000 && !File.Exists(P(lg, "App", "logs", "old.log")) && File.Exists(P(lg, "App", "logs", "new.log"))
+                  && File.Exists(P(lg, "App", "logs", "old.dat")) && File.Exists(P(lg, "App", "logs", "MeasuredBoot", "boot.log")),
+                "cleaner: old logs deleted, new ones, other files and skipped folders kept");
+            var tmpItem = new OldFilesItem { Name = "tmp", FindFolders = () => Catalog.FindAppFolders(["tmp"], 3, [lg]), KeepExtensions = TempItem.KeepExtensions, MinAge = TimeSpan.FromDays(2) };
+            tmpItem.Clean();
+            Check(!File.Exists(P(lg, "App", "tmp", "x.bin")) && File.Exists(P(lg, "App", "tmp", "work.blend")), "cleaner: app temp files deleted, Blender files kept");
+            Check(RestorePointsItem.Parse("3 123456") == (3, 123456L) && RestorePointsItem.Parse("oops") == (0, 0L), "cleaner: restore point info read");
+
+            // v0.1.5: Cleaner tabs
+            static JunkCategory? Cat(List<JunkItem> l, string n) => l.FirstOrDefault(i => i.Name == n)?.Category;
+            var catAll = Catalog.Discover(new AppSettings { CustomFolders = [custom] });
+            Check(Cat(catAll, "Temp files") == JunkCategory.Windows && Cat(catAll, "Recycle Bin") == JunkCategory.Windows && Cat(catAll, "Old restore points") == JunkCategory.Windows
+                  && Cat(catAll, "Program log files") == JunkCategory.Disk && catAll.First(i => i.Id == "custom:" + custom).Category == JunkCategory.Disk
+                  && catAll.Where(i => i.Name.EndsWith("shader cache")).All(i => i.Category == JunkCategory.Driver)
+                  && catAll.Where(i => i.Name is "Chrome cache" or "Edge cache" or "Brave cache" or "Firefox cache").All(i => i.Category == JunkCategory.Browser),
+                "cleaner: every spot sits in the right tab (Disk, Browser, Driver, Windows)");
+            Check(catAll.Where(i => i.Name is "Old restore points" or "Windows setup files").All(i => !i.DefaultOn && i.RequiresAdmin)
+                  && AutoClean.Candidates(new AppSettings()).All(i => !i.RequiresAdmin), "cleaner: restore points and setup files off by default, never in auto-clean");
+
+            // v0.1.5: tray settings and the log box
+            var tray = new AppSettings();
+            Check(tray.MinimizeToTray && !tray.StartInTray, "tray: minimize to tray on, start in tray off by default");
+            var logBox = new LogCard();
+            logBox.Add("one");
+            logBox.Add("two\r\nthree");
+            Check(logBox.Lines.SequenceEqual(["one", "two", "three"]), "log: lines added");
+
             // Recycle Bin query (read only)
             var rb = new RecycleBinItem { Name = "rb" };
             long rbSize = rb.Measure();

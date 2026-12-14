@@ -3,6 +3,7 @@ namespace PcTuneUp;
 /// <summary>"What's new" popup: shown once after an update, and from Settings.</summary>
 public sealed class WhatsNewDialog : Form
 {
+    protected override bool ShowWithoutActivation => Program.QuietShot;
     readonly string title;
     readonly List<(bool Bullet, string Text)> lines;
     readonly FlatButton ok = new() { Text = "Nice", Primary = true };
