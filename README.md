@@ -9,7 +9,6 @@
 <p align="center">
   <a href="https://github.com/ItsTHNDR/LightningTune/releases/latest"><img src="https://img.shields.io/github/v/release/ItsTHNDR/LightningTune?label=Download&color=14B8A6&style=for-the-badge" alt="Download"></a>
   <img src="https://img.shields.io/badge/Windows-10%20%2F%2011-1F2937?style=for-the-badge" alt="Windows 10 / 11">
-  <img src="https://img.shields.io/badge/Portable-no%20install-1F2937?style=for-the-badge" alt="Portable">
 </p>
 
 <p align="center">
@@ -24,7 +23,7 @@ Download `LightningTune.exe` from [Releases](https://github.com/ItsTHNDR/Lightni
 - **Uninstaller**: your apps and how big they are. Search, typos are fine.
 - **Startup**: flip switches to turn startup apps on/off.
 - **Gaming Mode**: closes the apps you pick while you play.
-- **App Updates**: outdated apps from winget. Tick, hit **Update selected**.
+- **App Updates**: outdated apps from winget.
 - **Driver Updates**: driver updates from Windows Update, plus Device Manager problems (needs admin).
 - **Shortcuts**: dead desktop/Start menu shortcuts.
 - **Disk Health**: health, free space, and with admin temperature and wear for each disk.
