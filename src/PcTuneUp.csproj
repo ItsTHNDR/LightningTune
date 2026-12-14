@@ -9,7 +9,7 @@
     <ApplicationHighDpiMode>PerMonitorV2</ApplicationHighDpiMode>
     <AssemblyName>LightningTune</AssemblyName>
     <RootNamespace>PcTuneUp</RootNamespace>
-    <Version>0.1.5</Version>
+    <Version>0.1.51</Version>
     <Product>LightningTune</Product>
     <Description>LightningTune</Description>
     <!-- No designer: controls are built in code, so designer serialization hints don't apply -->

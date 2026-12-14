@@ -135,8 +135,15 @@ public static class Drivers
     };
 }
 
-/// <summary>A device with a yellow warning in Device Manager.</summary>
-public sealed record ProblemDevice(string Name, string InstanceId, string Class, int Code, List<string> HardwareIds);
+/// <summary>A device with a yellow warning in Device Manager. Same-named ones get grouped (InstanceIds holds all of them).</summary>
+public sealed record ProblemDevice(string Name, string InstanceId, string Class, int Code, List<string> HardwareIds)
+{
+    public List<string> InstanceIds { get; init; } = [InstanceId];
+    public int Count => InstanceIds.Count;
+
+    /// <summary>Made by software (ROOT\ or SWD\), not real hardware. Usually left behind by an uninstalled app (Intel XTU and the like).</summary>
+    public bool Leftover => InstanceId.StartsWith(@"ROOT\", StringComparison.OrdinalIgnoreCase) || InstanceId.StartsWith(@"SWD\", StringComparison.OrdinalIgnoreCase);
+}
 
 /// <summary>Device Manager side: devices that aren't working, and its "scan for hardware changes" fix.</summary>
 public static class DeviceManager
@@ -145,6 +152,12 @@ public static class DeviceManager
     public static List<ProblemDevice> Problems() => Parse(PowerShell.Run(
         "ConvertTo-Json -Compress -Depth 3 -InputObject @(Get-CimInstance Win32_PnPEntity -Filter 'ConfigManagerErrorCode<>0' | " +
         "Where-Object { $_.Present -ne $false } | Select-Object Name, DeviceID, PNPClass, ConfigManagerErrorCode, HardwareID)"));
+
+    /// <summary>One row per kind of device: same name, code and type count as one ("x8").</summary>
+    public static List<ProblemDevice> Group(List<ProblemDevice> list) => list
+        .GroupBy(p => (p.Name.ToLowerInvariant(), p.Code, p.Class, p.Leftover))
+        .Select(g => g.First() with { InstanceIds = g.Select(p => p.InstanceId).ToList(), HardwareIds = g.SelectMany(p => p.HardwareIds).Distinct(StringComparer.OrdinalIgnoreCase).ToList() })
+        .ToList();
 
     public static List<ProblemDevice> Parse(string json)
     {

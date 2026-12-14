@@ -785,7 +785,7 @@ public sealed class DriverUpdatesPage : Page
 
     string? error;
     int Updates => List.Rows.Count(r => !r.Dim && r.Tag is DriverUpdate);
-    int Problems => List.Rows.Count(r => !r.Dim && r.Tag is ProblemDevice);
+    int Problems => List.Rows.Count(r => !r.Dim && r.Tag is ProblemDevice { Leftover: false });
 
     public override HealthCheck? CheckHealth()
     {
@@ -844,9 +844,15 @@ public sealed class DriverUpdatesPage : Page
         string? FixesFor(DriverUpdate d) => d.HardwareId.Length == 0 ? null
             : problems.FirstOrDefault(p => p.HardwareIds.Contains(d.HardwareId, StringComparer.OrdinalIgnoreCase))?.Name;
 
-        var rows = problems.Select(p => new Row
+        var rows = DeviceManager.Group(problems).Select(p => p.Leftover ? new Row
         {
-            Tag = p, Title = p.Name, Right = "Not working", RightColor = Theme.Warning,
+            // Software-made device with nothing behind it: no driver will ever fix it, so it's not a problem to count
+            Tag = p, Title = p.Name + (p.Count > 1 ? $"  ×{p.Count}" : ""), Right = "Safe to ignore", RightColor = Theme.TextSecondary,
+            Sub = "Made by an app, not hardware. Usually left over from an uninstalled app",
+            Locked = true, Selected = false,
+        } : new Row
+        {
+            Tag = p, Title = p.Name + (p.Count > 1 ? $"  ×{p.Count}" : ""), Right = "Not working", RightColor = Theme.Warning,
             Sub = found.Any(d => FixesFor(d) == p.Name) ? "Windows Update has a driver for it, it's in this list" : $"{p.Class}  ·  Device Manager code {p.Code}",
             Warn = Util.IsAdmin ? $"Device Manager: it {DeviceManager.Explain(p.Code)}" : "Not working, hit Run as admin to fix",
             Locked = !Util.IsAdmin, Selected = Util.IsAdmin,
@@ -925,7 +931,7 @@ public sealed class DriverUpdatesPage : Page
         {
             var p = (ProblemDevice)r.Tag!;
             Status.Text = $"Fixing {p.Name}...";
-            var code = await Task.Run(() => DeviceManager.Fix(p.InstanceId));
+            var code = await Task.Run(() => p.InstanceIds.Select(DeviceManager.Fix).ToList() is var codes && codes.Any(c => c is > 0) ? codes.First(c => c is > 0) : codes.Any(c => c == null) ? null : (int?)0);   // every device in the group
             r.Pending = false;
             if (code == null) { r.Warn = "Scanned it, hit Rescan to see if it works now"; Log($"{p.Name}: scanned, couldn't read its state after"); }
             else if (code == 0)

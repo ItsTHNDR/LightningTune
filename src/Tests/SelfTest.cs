@@ -383,6 +383,11 @@ static class SelfTest
             Check(devs.Count == 2 && devs[0].Class == "Network" && devs[0].HardwareIds.Count == 2 && devs[1].HardwareIds.SequenceEqual([@"USB\VID_1"])
                   && DeviceManager.Explain(28) == "has no driver" && DeviceManager.Parse("").Count == 0,
                 "drivers: Device Manager problems read, turned-off and unplugged devices left out");
+            var xtuJson = "[" + string.Join(",", Enumerable.Range(0, 8).Select(i => $$"""{"Name":"Intel(R) XTU Component Device","DeviceID":"ROOT\\XTUCOMPONENT\\000{{i}}","PNPClass":"System","ConfigManagerErrorCode":10}""")) + "]";
+            var xtu = DeviceManager.Group(DeviceManager.Parse(xtuJson).Concat(devs).ToList());
+            Check(xtu.Count == 3 && xtu[0].Count == 8 && xtu[0].Leftover && xtu[0].InstanceIds.Distinct().Count() == 8 && !xtu[1].Leftover && xtu[1].Count == 1,
+                "drivers: same devices grouped into one row, app-made leftovers (Intel XTU) marked safe to ignore");
+
 
             // v0.1.5: new Cleaner spots (sandbox only)
             var lg = P(root, "applogs");
