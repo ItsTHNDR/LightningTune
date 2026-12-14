@@ -324,6 +324,22 @@ static class SelfTest
                 Check(gone && closedApps.Count == 1 && stillOpen.Count == 0, "gaming mode: closes a picked background app");
             }
             finally { GamingMode.SelfOverride = null; }
+            GamingMode.SelfOverride = "none";
+            try
+            {
+                using var nap = System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(Environment.ProcessPath!, "--idle 60") { UseShellExecute = false, CreateNoWindow = true })!;
+                Thread.Sleep(1500);
+                var (sleptApps, sleepFailed) = GamingMode.Sleep([Environment.ProcessPath!], onlyPid: nap.Id);
+                bool asleep = GamingMode.IsAsleep(nap.Id);
+                int woke = GamingMode.Wake(sleptApps);
+                bool awake = !GamingMode.IsAsleep(nap.Id) && !nap.HasExited;
+                int again = GamingMode.Wake([new SleptApp(nap.Id, Environment.ProcessPath!, 12345)]);   // wrong start time: not touched
+                try { nap.Kill(); nap.WaitForExit(3000); } catch { }
+                Check(sleptApps.Count == 1 && sleepFailed.Count == 0 && asleep && woke == 1 && awake && again == 0,
+                    "gaming mode: puts an app to sleep and wakes it, never touches a reused process id");
+            }
+            finally { GamingMode.SelfOverride = null; }
+            Check(Util.Clock(new DateTime(2026, 1, 1, 9, 0, 0)) == "9:00AM" && Util.Clock("21:00") == "9:00PM" && Util.Clock("00:30") == "12:30AM", "times: 12-hour, like 9:00AM");
             Check(GamingMode.Relaunch([P(root, "nope.exe")]) == 0, "gaming mode: skips apps that are gone when reopening");
 
             // Health score

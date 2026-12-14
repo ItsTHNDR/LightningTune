@@ -29,6 +29,7 @@ public sealed class AppSettings
     public List<string> GamingApps { get; set; } = [];     // exe paths gaming mode closes
     public bool GamingOn { get; set; }
     public List<string> GamingClosed { get; set; } = [];   // what it closed, reopened on stop
+    public List<SleptApp> GamingSlept { get; set; } = [];   // what it put to sleep, woken on stop
     public bool MinimizeToTray { get; set; } = true;
     public bool StartInTray { get; set; }                 // only used when Run on startup is on
     public bool TrayTipShown { get; set; }
@@ -189,7 +190,7 @@ public static class AutoClean
     {
         var s = AppSettings.Load();
         long freed = 0;
-        var log = new StringBuilder($"--- Auto-clean {DateTime.Now:yyyy-MM-dd HH:mm} ---\r\n");
+        var log = new StringBuilder($"--- Auto-clean {DateTime.Now:yyyy-MM-dd} {Util.Clock(DateTime.Now)} ---\r\n");
         foreach (var it in Plan(s))
         {
             var r = it.Clean();

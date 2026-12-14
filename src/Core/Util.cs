@@ -4,6 +4,12 @@ namespace PcTuneUp;
 
 public static class Util
 {
+    /// <summary>12-hour time like 9:00AM.</summary>
+    public static string Clock(DateTime t) => t.ToString("h:mmtt", System.Globalization.CultureInfo.InvariantCulture);
+
+    /// <summary>"21:00" (how times are saved) shown as 9:00PM.</summary>
+    public static string Clock(string hhmm) => TimeSpan.TryParse(hhmm, out var ts) ? Clock(DateTime.Today + ts) : hhmm;
+
     public static readonly bool IsAdmin =
         new WindowsPrincipal(WindowsIdentity.GetCurrent()).IsInRole(WindowsBuiltInRole.Administrator);
 

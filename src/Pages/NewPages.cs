@@ -243,7 +243,7 @@ public sealed class BigFilesPage : Page
 
         SetBusy(true);
         var owner = FindForm()?.Handle ?? IntPtr.Zero;
-        Log($"--- Big files {DateTime.Now:yyyy-MM-dd HH:mm} ---");
+        Log($"--- Big files {DateTime.Now:yyyy-MM-dd} {Util.Clock(DateTime.Now)} ---");
         long done = 0;
         int ok = 0;
         foreach (var row in picked)
@@ -369,7 +369,7 @@ public sealed class UninstallerPage : Page
             if (dlg.ShowDialog(FindForm()) != DialogResult.Yes) return;
 
         SetBusy(true);
-        Log($"--- Uninstall {DateTime.Now:yyyy-MM-dd HH:mm} ---");
+        Log($"--- Uninstall {DateTime.Now:yyyy-MM-dd} {Util.Clock(DateTime.Now)} ---");
         int ok = 0;
         foreach (var row in picked)
         {
@@ -407,7 +407,7 @@ public sealed class GamingPage : Page
         AddSort();
         AddButton("Rescan", false, RefreshAsync);
         toggle = AddButton("Start gaming mode", true, ToggleAsync);
-        Subtitle = "Tick the apps to close while you play. Stop opens them again";
+        Subtitle = "Tick the apps to put to sleep while you play. Stop wakes them up";
         SyncButton();
     }
 
@@ -421,6 +421,9 @@ public sealed class GamingPage : Page
     readonly Dictionary<string, long> ram = new(StringComparer.OrdinalIgnoreCase);
     long Ram(Row r) => ram.TryGetValue((string)r.Tag!, out var v) ? v : 0;
 
+    static int Asleep => S.GamingSlept.Select(s => s.Path).Distinct(StringComparer.OrdinalIgnoreCase).Count() + S.GamingClosed.Count;
+    static bool IsAsleep(string path) => S.GamingOn && S.GamingSlept.Any(s => s.Path.Equals(path, StringComparison.OrdinalIgnoreCase));
+
     void SyncButton()
     {
         toggle.Text = S.GamingOn ? "Stop gaming mode" : "Start gaming mode";
@@ -428,7 +431,7 @@ public sealed class GamingPage : Page
         toggle.Invalidate();
         int picked = S.GamingApps.Count;
         HeroValue = S.GamingOn ? "On" : "Off";
-        HeroLabel = S.GamingOn ? $"gaming mode, closed {S.GamingClosed.Count} app{(S.GamingClosed.Count == 1 ? "" : "s")}"
+        HeroLabel = S.GamingOn ? $"gaming mode, {Asleep} app{(Asleep == 1 ? "" : "s")} asleep"
             : $"gaming mode, {picked} app{(picked == 1 ? "" : "s")} picked";
         PerformLayout();
     }
@@ -453,7 +456,7 @@ public sealed class GamingPage : Page
         var rows = running.Select(r => new Row
         {
             Tag = r.Path, Title = r.Name, Right = Report.Fmt(r.Ram),
-            Sub = $"{(r.Count > 1 ? $"{r.Count} running" : "Running")}  ·  {r.Path}",
+            Sub = $"{(IsAsleep(r.Path) ? "Asleep" : r.Count > 1 ? $"{r.Count} running" : "Running")}  ·  {r.Path}",
             Selected = S.GamingApps.Contains(r.Path, StringComparer.OrdinalIgnoreCase),
         }).ToList();
         // Picked apps that aren't running right now still show, so your list stays put
@@ -476,44 +479,54 @@ public sealed class GamingPage : Page
     {
         if (S.GamingOn) { await StopAsync(); return; }
         var picked = S.GamingApps.Where(p => ram.ContainsKey(p)).ToList();
-        if (S.GamingApps.Count == 0) { Status.Text = "Tick the apps to close first"; return; }
+        if (S.GamingApps.Count == 0) { Status.Text = "Tick the apps to put to sleep first"; return; }
         if (picked.Count == 0) { Status.Text = "None of your picked apps are running"; return; }
         var names = picked.Select(GamingMode.NameOf).ToList();
-        using (var dlg = new ConfirmDialog($"Close {picked.Count} app{(picked.Count == 1 ? "" : "s")}?",
-                   $"{string.Join(", ", names.Take(4))}{(names.Count > 4 ? $" and {names.Count - 4} more" : "")}. Save your stuff in them first.",
+        using (var dlg = new ConfirmDialog($"Put {picked.Count} app{(picked.Count == 1 ? "" : "s")} to sleep?",
+                   $"{string.Join(", ", names.Take(4))}{(names.Count > 4 ? $" and {names.Count - 4} more" : "")}. They freeze and give their memory to your game. Stop wakes them right where they were.",
                    null, "Start"))
             if (dlg.ShowDialog(FindForm()) != DialogResult.Yes) return;
 
         SetBusy(true);
-        Status.Text = "Closing apps...";
+        Status.Text = "Putting apps to sleep...";
         long freed = picked.Sum(p => ram[p]);
-        var (closed, still) = await Task.Run(() => GamingMode.Close(picked));
+        var (slept, failed) = await Task.Run(() => GamingMode.Sleep(picked));
+        int n = slept.Select(s => s.Path).Distinct(StringComparer.OrdinalIgnoreCase).Count();
         S.GamingOn = true;
-        S.GamingClosed = closed;
+        S.GamingSlept = slept;
+        S.GamingClosed = [];
         S.Save();
-        Log($"Gaming mode on, closed {closed.Count} app{(closed.Count == 1 ? "" : "s")} (about {Report.Fmt(freed)} of memory)");
-        foreach (var n in still) Log($"{n} is still open, it may be asking to save");
+        Log($"Gaming mode on, {n} app{(n == 1 ? "" : "s")} asleep (about {Report.Fmt(freed)} of memory)");
+        foreach (var f in failed) Log($"{f} couldn't be put to sleep" + (Util.IsAdmin ? "" : ", it may need Run as admin"));
         Badge = $"Gaming mode on, about {Report.Fmt(freed)} memory freed";
         SetBusy(false);
         await RefreshAsync();
-        Status.Text = still.Count > 0 ? $"{string.Join(", ", still)} didn't close, check if it's asking to save" : "Have fun. Hit Stop gaming mode when you're done";
+        Status.Text = failed.Count > 0 ? $"{string.Join(", ", failed)} couldn't sleep, see the log" : "Have fun. Hit Stop gaming mode when you're done";
         RaiseChanged();
     }
 
     async Task StopAsync()
     {
         SetBusy(true);
-        Status.Text = "Opening your apps again...";
-        var list = S.GamingClosed.ToList();
-        int n = await Task.Run(() => GamingMode.Relaunch(list));
-        S.GamingOn = false;
-        S.GamingClosed = [];
-        S.Save();
-        Log($"Gaming mode off, opened {n} app{(n == 1 ? "" : "s")} again");
+        Status.Text = "Waking your apps...";
+        int n = await Task.Run(WakeAll);
+        Log($"Gaming mode off, woke {n} app{(n == 1 ? "" : "s")}");
         Badge = null;
         SetBusy(false);
         await RefreshAsync();
-        Status.Text = $"Gaming mode off, opened {n} app{(n == 1 ? "" : "s")} again";
+        Status.Text = $"Gaming mode off, woke {n} app{(n == 1 ? "" : "s")}";
         RaiseChanged();
+    }
+
+    /// <summary>Wakes everything gaming mode put to sleep (and reopens apps older versions closed). Also runs when LightningTune closes.</summary>
+    public static int WakeAll()
+    {
+        if (!S.GamingOn) return 0;
+        int n = GamingMode.Wake(S.GamingSlept) + GamingMode.Relaunch(S.GamingClosed);
+        S.GamingOn = false;
+        S.GamingSlept = [];
+        S.GamingClosed = [];
+        S.Save();
+        return n;
     }
 }

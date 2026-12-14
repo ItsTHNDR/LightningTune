@@ -77,7 +77,7 @@ public sealed class SettingsPanel : PaintedControl
             new ActionItem("Customize", () => pickSummary, () => "Pick", OpenPicker),
             new InfoItem(ScheduleText),
             new InfoItem(() => S.LastAutoClean is { } t
-                ? $"Last run {t:MMM d, HH:mm}, freed {Report.Fmt(S.LastAutoCleanFreed)}"
+                ? $"Last run {t:MMM d}, {Util.Clock(t)}, freed {Report.Fmt(S.LastAutoCleanFreed)}"
                 : "Hasn't run yet"),
         ];
     }
@@ -230,7 +230,7 @@ public sealed class SettingsPanel : PaintedControl
             "Monthly" => "on the 1st of every month",
             _ => "every Sunday",
         };
-        return $"Runs {when} at {S.AutoCleanTime}. If the PC is off, it runs next time it's on.";
+        return $"Runs {when} at {Util.Clock(S.AutoCleanTime)}. If the PC is off, it runs next time it's on.";
     }
 
     protected override void OnMouseMove(MouseEventArgs e)
@@ -324,7 +324,7 @@ public sealed class SettingsPanel : PaintedControl
                         if (sel) Theme.FillRound(g, en ? Theme.AccentButton : Theme.PillActive, r, this.S(7));
                         else if (hits.Count == hoverHit && en) Theme.FillRound(g, Theme.Track, r, this.S(7));
                         hits.Add((Rectangle.Round(r), c, opt));
-                        Theme.Text(g, opt, Theme.Body, sel && en ? Color.White : en ? Theme.TextSecondary : Theme.TextMuted, Rectangle.Round(r),
+                        Theme.Text(g, c.Title == "Time" ? Util.Clock(opt) : opt, Theme.Body, sel && en ? Color.White : en ? Theme.TextSecondary : Theme.TextMuted, Rectangle.Round(r),
                             TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter);
                     }
                     y += this.S(78);

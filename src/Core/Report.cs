@@ -21,7 +21,7 @@ public static class Report
 
     public static string Build(IEnumerable<JunkItem> items, string? log)
     {
-        var sb = new StringBuilder($"LightningTune report {DateTime.Now:yyyy-MM-dd HH:mm}\r\n");
+        var sb = new StringBuilder($"LightningTune report {DateTime.Now:yyyy-MM-dd} {Util.Clock(DateTime.Now)}\r\n");
         long total = 0;
         foreach (var it in items)
         {

@@ -214,7 +214,8 @@ public sealed class CleanerPage : Page
         ("Name", ByTitle),
     ];
 
-    long SelectedTotal() => items.Where(i => i.Selected && i.LastBlocker == null && Allowed(i)).Sum(i => i.LastSize);
+    // Only the open tab (Disk, Browser...) counts and gets cleaned, ticks in other tabs wait for their turn
+    long SelectedTotal() => items.Where(i => i.Category == active && i.Selected && i.LastBlocker == null && Allowed(i)).Sum(i => i.LastSize);
 
     static bool Allowed(JunkItem i) => !i.RequiresAdmin || Util.IsAdmin;
 
@@ -239,7 +240,7 @@ public sealed class CleanerPage : Page
     {
         if (items.Count == 0 || items.Any(i => rows[i].Pending)) { HeroValue = "Scanning"; HeroLabel = "checking junk spots..."; return; }
         HeroValue = Report.Fmt(SelectedTotal());
-        HeroLabel = $"selected to clean, {Report.Fmt(items.Where(Allowed).Sum(i => i.LastSize))} found";
+        HeroLabel = $"selected in {active}, {Report.Fmt(items.Where(Allowed).Sum(i => i.LastSize))} found in all";
     }
 
     public override HealthCheck? CheckHealth()
@@ -336,7 +337,7 @@ public sealed class CleanerPage : Page
             SyncRows();
             List.Invalidate();
         }
-        Subtitle = $"{items.Count} junk spots found on this PC, scanned {DateTime.Now:HH:mm}";
+        Subtitle = $"{items.Count} junk spots found on this PC, scanned {Util.Clock(DateTime.Now)}";
         Status.Text = "";
         AutoSort();
         SetBusy(false);
@@ -347,7 +348,7 @@ public sealed class CleanerPage : Page
 
     async Task CleanAsync()
     {
-        var picked = items.Where(i => i.Selected && Allowed(i)).ToList();
+        var picked = items.Where(i => i.Category == active && i.Selected && Allowed(i)).ToList();
         if (picked.Count == 0) { Status.Text = "Nothing ticked"; return; }
         string? warn = picked.Any(i => i is RecycleBinItem) ? "The Recycle Bin gets emptied for good. No undo." : null;
         using (var dlg = new ConfirmDialog($"Clean {Report.Fmt(SelectedTotal())}?",
@@ -357,7 +358,7 @@ public sealed class CleanerPage : Page
         SetBusy(true);
         var before = Report.FreeSpace();
         long freed = 0;
-        Log($"--- Clean {DateTime.Now:yyyy-MM-dd HH:mm} ---");
+        Log($"--- Clean {DateTime.Now:yyyy-MM-dd} {Util.Clock(DateTime.Now)} ---");
         foreach (var it in picked)
         {
             Status.Text = $"Cleaning {it.Name}...";
@@ -533,7 +534,7 @@ public sealed class UpdatesPage : Page
         SetBusy(true);
         int ok = 0;
         bool reboot = false;
-        Log($"--- Updates {DateTime.Now:yyyy-MM-dd HH:mm} ---");
+        Log($"--- Updates {DateTime.Now:yyyy-MM-dd} {Util.Clock(DateTime.Now)} ---");
         // Apps installed just for you (not for all users): their installers refuse admin, so no admin retry
         var mine = await Task.Run(() => { try { return InstalledApps.List().Where(a => !a.AllUsers).Select(a => a.Name).ToHashSet(StringComparer.OrdinalIgnoreCase); } catch { return []; } });
         foreach (var row in picked)
@@ -900,7 +901,7 @@ public sealed class DriverUpdatesPage : Page
         SetBusy(true);
         foreach (var r in picked) { r.Pending = true; r.Warn = null; }
         List.Invalidate();
-        Log($"--- Drivers {DateTime.Now:yyyy-MM-dd HH:mm} ---");
+        Log($"--- Drivers {DateTime.Now:yyyy-MM-dd} {Util.Clock(DateTime.Now)} ---");
         int ok = 0;
         bool reboot = false;
         if (drivers.Count > 0)

@@ -18,6 +18,7 @@ public sealed class MainForm : Form
     ReleaseInfo? newRelease;
     string? dismissedTag;
     DateTime lastUpdateCheck = DateTime.MinValue;
+    readonly System.Windows.Forms.Timer updateTimer = new() { Interval = 60 * 60 * 1000 };
     bool checkingUpdate, holdMinimize;
     readonly bool startInTray;
     readonly System.Windows.Forms.Timer slide = new() { Interval = 10 };
@@ -102,9 +103,11 @@ public sealed class MainForm : Form
         Shown += async (_, _) =>
         {
             if (this.startInTray) HideToTray(quiet: true);
+            if (this.shotPath == null) tray.Visible = true;   // always in the tray while open
             if (this.shotPath == null) _ = CheckUpdateAsync(true);
+            if (this.shotPath == null) { updateTimer.Tick += (_, _) => _ = CheckUpdateAsync(true); updateTimer.Start(); }   // and every hour while it runs, tray included
             if (Program.StartNote != null) log.Add(Program.StartNote);
-            if (AppSettings.Current.GamingOn) log.Add("Gaming mode is still on, stop it in the Gaming Mode tab");
+            if (AppSettings.Current.GamingOn && this.shotPath == null) log.Add($"Gaming mode was still on, woke {GamingPage.WakeAll()} app(s)");   // the app was killed mid-game
             if (this.shotPath == null) ReportAutoClean();   // screenshots don't use up the notice
             await home.EnsureLoadedAsync();
             var cleaner = pages[1].EnsureLoadedAsync();   // junk scan first, then everything else at once (driver check is slow)
@@ -135,7 +138,7 @@ public sealed class MainForm : Form
         s.LastAutoCleanFreed = disk.LastAutoCleanFreed;
         if (s.LastAutoClean is { } t && (s.LastSeenAutoClean == null || t > s.LastSeenAutoClean))
         {
-            log.Add($"Auto-clean ran {t:MMM d, HH:mm} and freed {Report.Fmt(s.LastAutoCleanFreed)}");
+            log.Add($"Auto-clean ran {t:MMM d}, {Util.Clock(t)} and freed {Report.Fmt(s.LastAutoCleanFreed)}");
             s.LastSeenAutoClean = t;
             s.Save();
         }
@@ -216,8 +219,7 @@ public sealed class MainForm : Form
         Opacity = 1;
         Show();
         if (WindowState == FormWindowState.Minimized) WindowState = FormWindowState.Normal;
-        Activate();
-        tray.Visible = false;
+        Activate();   // the tray icon stays, it's there the whole time the app runs
     }
 
     protected override void OnResize(EventArgs e)
@@ -229,6 +231,7 @@ public sealed class MainForm : Form
 
     protected override void OnFormClosed(FormClosedEventArgs e)
     {
+        if (shotPath == null) GamingPage.WakeAll();   // never leave apps frozen after we're gone
         tray.Visible = false;
         tray.Dispose();
         base.OnFormClosed(e);

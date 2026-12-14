@@ -22,7 +22,7 @@ Download `LightningTune.exe` from [Releases](https://github.com/ItsTHNDR/Lightni
 - **Big Files**: biggest files on a drive, grouped by folder.
 - **Uninstaller**: your apps and how big they are. Search, typos are fine.
 - **Startup**: flip switches to turn startup apps on/off.
-- **Gaming Mode**: closes the apps you pick while you play.
+- **Gaming Mode**: puts the apps you pick to sleep while you play.
 - **App Updates**: outdated apps from winget.
 - **Driver Updates**: driver updates from Windows Update, plus Device Manager problems (needs admin).
 - **Shortcuts**: dead desktop/Start menu shortcuts.

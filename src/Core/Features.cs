@@ -253,6 +253,9 @@ public static class InstalledApps
 public sealed record RunningApp(string Path, string Name, long Ram, int Count);
 
 /// <summary>Closes the apps you pick while you play, and opens them again after.</summary>
+/// <summary>An app Gaming Mode put to sleep. StartTicks makes sure a reused process id is never woken by mistake.</summary>
+public sealed record SleptApp(int Pid, string Path, long StartTicks);
+
 public static class GamingMode
 {
     [DllImport("kernel32.dll", SetLastError = true)] static extern IntPtr OpenProcess(uint access, bool inherit, int pid);
@@ -352,6 +355,72 @@ public static class GamingMode
                 try { p.Kill(); p.WaitForExit(3000); } catch { }
             }
         return (hit.Where(h => !still.Contains(h)).ToList(), still.Select(NameOf).ToList());
+    }
+
+    [DllImport("ntdll.dll")] static extern int NtSuspendProcess(IntPtr h);
+    [DllImport("ntdll.dll")] static extern int NtResumeProcess(IntPtr h);
+    [DllImport("psapi.dll")] static extern bool EmptyWorkingSet(IntPtr h);
+    const uint SuspendResume = 0x0800, SetQuota = 0x0100, QueryLimited = 0x1000;
+
+    /// <summary>
+    /// Puts every copy of the picked apps to sleep: frozen (no CPU, no network) and their memory pushed out to the
+    /// page file so the game gets it. Nothing is closed, Wake brings them back right where they were.
+    /// Apps running as admin can't be touched without admin, they come back in Failed.
+    /// </summary>
+    public static (List<SleptApp> Slept, List<string> Failed) Sleep(IReadOnlyCollection<string> paths, int? onlyPid = null)
+    {
+        var set = new HashSet<string>(paths, StringComparer.OrdinalIgnoreCase);
+        var slept = new List<SleptApp>();
+        var failed = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var (p, path) in Mine())
+            using (p)
+            {
+                if (!set.Contains(path) || (onlyPid != null && p.Id != onlyPid)) continue;
+                var h = OpenProcess(SuspendResume | SetQuota | QueryLimited, false, p.Id);
+                if (h == IntPtr.Zero) { failed.Add(NameOf(path)); continue; }
+                try
+                {
+                    long start = 0;
+                    try { start = p.StartTime.Ticks; } catch { }
+                    if (NtSuspendProcess(h) == 0) { slept.Add(new SleptApp(p.Id, path, start)); EmptyWorkingSet(h); }
+                    else failed.Add(NameOf(path));
+                }
+                finally { CloseHandle(h); }
+            }
+        return (slept, failed.ToList());
+    }
+
+    /// <summary>Wakes apps Sleep froze. Skips ones that are gone (checks the start time so a reused id is never touched). Returns how many apps woke.</summary>
+    public static int Wake(IEnumerable<SleptApp> list)
+    {
+        var woke = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var s in list)
+        {
+            try
+            {
+                using var p = Process.GetProcessById(s.Pid);
+                if (s.StartTicks != 0 && p.StartTime.Ticks != s.StartTicks) continue;
+                if (!string.Equals(ImagePath(s.Pid), s.Path, StringComparison.OrdinalIgnoreCase)) continue;
+                var h = OpenProcess(SuspendResume, false, s.Pid);
+                if (h == IntPtr.Zero) continue;
+                try { if (NtResumeProcess(h) == 0) woke.Add(s.Path); }
+                finally { CloseHandle(h); }
+            }
+            catch { }
+        }
+        return woke.Count;
+    }
+
+    /// <summary>True if every thread of the process is frozen (self-test).</summary>
+    public static bool IsAsleep(int pid)
+    {
+        try
+        {
+            using var p = Process.GetProcessById(pid);
+            var t = p.Threads.Cast<ProcessThread>().ToList();
+            return t.Count > 0 && t.All(x => x.ThreadState == System.Diagnostics.ThreadState.Wait && x.WaitReason == ThreadWaitReason.Suspended);
+        }
+        catch { return false; }
     }
 
     /// <summary>Opens the apps again (skips ones already running or gone). Returns how many were started.</summary>
