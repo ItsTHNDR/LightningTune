@@ -46,6 +46,7 @@ public sealed class SettingsPanel : PaintedControl
                 }),
             new SwitchItem("Start in tray", "When Windows starts, it waits in the tray with no window",
                 () => S.StartInTray, v => { S.StartInTray = v; S.Save(); return true; }, () => S.RunOnStartup),
+            new SwitchItem("Close to tray", "Closing keeps it running next to the clock, Exit from the tray icon", () => S.CloseToTray, v => { S.CloseToTray = v; S.Save(); return true; }),
             new SwitchItem("Minimize to tray", "Minimizing hides it next to the clock",
                 () => S.MinimizeToTray, v => { S.MinimizeToTray = v; S.Save(); return true; }),
             new SwitchItem("Auto sort", "Keeps every list in its chosen sort order",
@@ -147,7 +148,7 @@ public sealed class SettingsPanel : PaintedControl
         try
         {
             Updater.Install(downloaded);
-            FindForm()?.Close();
+            if (FindForm() is MainForm m) m.Quit(); else FindForm()?.Close();   // really exit so the update can swap the exe
         }
         catch (Exception e) { upd = Upd.Ready; Fail("Couldn't update: " + e.Message); Invalidate(); }
     }

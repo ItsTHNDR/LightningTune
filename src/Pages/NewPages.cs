@@ -113,7 +113,6 @@ public sealed class BigFilesPage : Page
         List.ShowBars = true;
         List.EmptyText = "Open this tab to scan";
         AddSort();
-        AddButton("Show in folder", false, ShowInFolder);
         AddButton("Rescan", false, RefreshAsync);
         AddButton("Delete selected", true, DeleteAsync);
         drives.Reload();
@@ -161,7 +160,7 @@ public sealed class BigFilesPage : Page
         long max = Math.Max(1, groups.Count > 0 ? groups.Max(x => x.Files.Sum(f => f.Size)) : 1);
         Row FileRow(BigFile f, bool inGroup) => new()
         {
-            Tag = f, Title = Path.GetFileName(f.Path), Right = Report.Fmt(f.Size), Bar = (float)f.Size / max,
+            Tag = f, Title = Path.GetFileName(f.Path), Right = Report.Fmt(f.Size), Bar = (float)f.Size / max, OpenPath = f.Path,
             Sub = $"{f.Kind}  ·  {f.Modified:MMM d, yyyy}" + (inGroup ? "" : $"  ·  {Path.GetDirectoryName(f.Path)}"),
         };
         List.Rows = groups.Select(x =>
@@ -170,7 +169,7 @@ public sealed class BigFilesPage : Page
             long total = x.Files.Sum(f => f.Size);
             return new Row
             {
-                Tag = new BigFile(x.Folder, total, x.Files.Max(f => f.Modified)),
+                Tag = new BigFile(x.Folder, total, x.Files.Max(f => f.Modified)), OpenPath = x.Folder,
                 Title = Path.GetFileName(x.Folder) is { Length: > 0 } n ? n : x.Folder,
                 Sub = $"{x.Files.Count} files  ·  {x.Folder}", Right = Report.Fmt(total), Bar = (float)total / max,
                 Children = x.Files.Select(f => FileRow(f, true)).ToList(),
@@ -220,14 +219,6 @@ public sealed class BigFilesPage : Page
         SetBusy(false);
         UpdateHero();
         RaiseChanged();
-    }
-
-    Task ShowInFolder()
-    {
-        var row = FileRows().FirstOrDefault(r => r.Selected);
-        if (row == null) { Status.Text = "Tick a file first"; return Task.CompletedTask; }
-        try { Process.Start("explorer.exe", $"/select,\"{F(row).Path}\"")?.Dispose(); } catch { }
-        return Task.CompletedTask;
     }
 
     /// <summary>"Delete" sends the files to the Recycle Bin, so a wrong click can still be undone.</summary>
@@ -455,7 +446,7 @@ public sealed class GamingPage : Page
         foreach (var r in running) ram[r.Path] = r.Ram;
         var rows = running.Select(r => new Row
         {
-            Tag = r.Path, Title = r.Name, Right = Report.Fmt(r.Ram),
+            Tag = r.Path, Title = r.Name, Right = Report.Fmt(r.Ram), OpenPath = r.Path,
             Sub = $"{(IsAsleep(r.Path) ? "Asleep" : r.Count > 1 ? $"{r.Count} running" : "Running")}  ·  {r.Path}",
             Selected = S.GamingApps.Contains(r.Path, StringComparer.OrdinalIgnoreCase),
         }).ToList();
@@ -463,7 +454,7 @@ public sealed class GamingPage : Page
         foreach (var p in S.GamingApps.Where(p => !ram.ContainsKey(p)))
             rows.Add(new Row
             {
-                Tag = p, Title = GamingMode.NameOf(p), Selected = true, Right = "",
+                Tag = p, Title = GamingMode.NameOf(p), Selected = true, Right = "", OpenPath = p,
                 Sub = (S.GamingOn && S.GamingClosed.Contains(p, StringComparer.OrdinalIgnoreCase) ? "Closed by gaming mode" : "Not running") + "  ·  " + p,
             });
         List.Rows = rows;

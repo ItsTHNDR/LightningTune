@@ -19,6 +19,8 @@ public sealed class Row
     /// <summary>A folder group (Big Files): ticking it ticks all of these, clicking its name opens it.</summary>
     public List<Row>? Children { get; set; }
     public bool Expanded { get; set; }
+    /// <summary>File or folder the row is about: shows a folder button that opens it in Explorer.</summary>
+    public string? OpenPath { get; set; }
 }
 
 public enum RowMode { Check, Switch, Plain }   // Plain = info rows, nothing to toggle
@@ -78,19 +80,35 @@ public sealed class RowList : PaintedControl
     protected override void OnMouseMove(MouseEventArgs e)
     {
         int i = IndexAt(e.Location);
-        if (i != hover)
+        bool onFolder = OnFolder(i, e.Location);
+        if (i != hover || onFolder != hoverFolder)
         {
             hover = i;
-            Cursor = i >= 0 && Hoverable(Shown()[i].Row) ? Cursors.Hand : Cursors.Default;
+            hoverFolder = onFolder;
+            Cursor = onFolder || (i >= 0 && Hoverable(Shown()[i].Row)) ? Cursors.Hand : Cursors.Default;
             Invalidate();
         }
     }
 
-    protected override void OnMouseLeave(EventArgs e) { hover = -1; Invalidate(); }
+    bool hoverFolder;
+
+    /// <summary>Is the point on row i's folder button? Same spot OnPaint draws it.</summary>
+    bool OnFolder(int i, Point p)
+    {
+        var shown = Shown();
+        if (i < 0 || i >= shown.Count || shown[i].Row.OpenPath == null) return false;
+        int right = Width - this.S(22);
+        int edge = Mode == RowMode.Switch ? right - this.S(44) - this.S(16) : right;
+        int top = Pad + i * RowH - scroll;
+        return new Rectangle(edge - this.S(32), top + (RowH - this.S(32)) / 2, this.S(32), this.S(32)).Contains(p);
+    }
+
+    protected override void OnMouseLeave(EventArgs e) { hover = -1; hoverFolder = false; Invalidate(); }
 
     protected override void OnMouseClick(MouseEventArgs e)
     {
         int i = IndexAt(e.Location);
+        if (OnFolder(i, e.Location)) { Util.ShowInExplorer(Shown()[i].Row.OpenPath!); return; }   // works while busy too, it only opens Explorer
         if (i < 0 || !Enabled || Frozen) return;
         var (row, child) = Shown()[i];
         if (Mode == RowMode.Plain) { if (Clickable) Clicked?.Invoke(row); return; }
@@ -144,6 +162,9 @@ public sealed class RowList : PaintedControl
         int baseX = Mode == RowMode.Check ? this.S(56) : this.S(22);
         int rightEdge = Mode == RowMode.Switch ? right - switchW - this.S(16) : right;   // where right text ends
         int barW = ShowBars ? Math.Min(this.S(170), Width / 4) : 0;
+        bool folders = shown.Any(r => r.Row.OpenPath != null);
+        int folderX = rightEdge - this.S(32);   // folder button sits at the end, the rest moves left
+        if (folders) rightEdge -= this.S(42);
 
         for (int i = 0; i < shown.Count; i++)
         {
@@ -191,6 +212,13 @@ public sealed class RowList : PaintedControl
                 if (!row.Pending && row.Bar > 0)
                     Theme.FillRound(g, row.BarColor ?? (on && !row.Dim ? Theme.Accent : Theme.BarIdle),
                         new RectangleF(bar.X, bar.Y, Math.Max(bar.Height, barW * row.Bar), bar.Height), this.S(4));
+            }
+            if (row.OpenPath != null)
+            {
+                var fr = new Rectangle(folderX, top + (RowH - this.S(32)) / 2, this.S(32), this.S(32));
+                bool hot = i == hover && hoverFolder;
+                if (hot) Theme.FillRound(g, Theme.Track, fr, this.S(8));
+                Theme.Glyph(g, "\uE838", hot ? Theme.TextPrimary : Theme.TextSecondary, fr);
             }
             var rightText = row.Pending ? "..." : row.Right;
             Theme.Text(g, rightText, Theme.Name, row.Pending || dim ? Theme.TextMuted : row.RightColor ?? Theme.TextPrimary,

@@ -62,7 +62,7 @@ public sealed class MainForm : Form
         new ToolTip().SetToolTip(adminBtn, AdminText);
         adminBtn.Enabled = !Util.IsAdmin;
         adminBtn.Size = adminBtn.Measure();
-        adminBtn.Click += (_, _) => { if (Util.RelaunchAsAdmin()) Close(); };
+        adminBtn.Click += (_, _) => { if (Util.RelaunchAsAdmin("--relaunch")) Quit(); };
         gearBtn.Size = gearBtn.Measure();
         gearBtn.Click += (_, _) => ToggleSettings(true);
         toast.Open += OpenUpdate;
@@ -104,6 +104,7 @@ public sealed class MainForm : Form
         {
             if (this.startInTray) HideToTray(quiet: true);
             if (this.shotPath == null) tray.Visible = true;   // always in the tray while open
+            if (this.shotPath == null) ListenForShow();
             if (this.shotPath == null) _ = CheckUpdateAsync(true);
             if (this.shotPath == null) { updateTimer.Tick += (_, _) => _ = CheckUpdateAsync(true); updateTimer.Start(); }   // and every hour while it runs, tray included
             if (Program.StartNote != null) log.Add(Program.StartNote);
@@ -193,7 +194,7 @@ public sealed class MainForm : Form
         var open = new ToolStripMenuItem("Open " + Program.AppName) { Font = new Font(Theme.Body, FontStyle.Bold), Padding = new Padding(0, 4, 0, 4) };
         open.Click += (_, _) => RestoreFromTray();
         var exit = new ToolStripMenuItem("Exit") { Padding = new Padding(0, 4, 0, 4) };
-        exit.Click += (_, _) => { RestoreFromTray(); Close(); };
+        exit.Click += (_, _) => Quit();
         menu.Items.AddRange([open, exit]);
         tray.ContextMenuStrip = menu;
         tray.MouseClick += (_, e) => { if (e.Button == MouseButtons.Left) RestoreFromTray(); };
@@ -227,6 +228,35 @@ public sealed class MainForm : Form
         base.OnResize(e);
         if (WindowState != FormWindowState.Minimized) holdMinimize = false;
         else if (Visible && !holdMinimize && shotPath == null && AppSettings.Current.MinimizeToTray) HideToTray();
+    }
+
+    /// <summary>Set by Quit: the X hides to the tray, this really exits (tray Exit, updates, Run as admin).</summary>
+    bool quitting;
+    public void Quit() { quitting = true; Close(); }
+
+    protected override void OnFormClosing(FormClosingEventArgs e)
+    {
+        if (!quitting && shotPath == null && e.CloseReason == CloseReason.UserClosing && AppSettings.Current.CloseToTray)
+        {
+            e.Cancel = true;
+            HideToTray();
+            return;
+        }
+        base.OnFormClosing(e);
+    }
+
+    /// <summary>Opening the app again while it runs (Start menu, desktop) brings this window back instead of a second copy.</summary>
+    void ListenForShow()
+    {
+        if (Program.ShowSignal is not { } signal) return;
+        new Thread(() =>
+        {
+            while (signal.WaitOne())
+            {
+                if (IsDisposed || Disposing) return;
+                try { BeginInvoke(RestoreFromTray); } catch { return; }
+            }
+        }) { IsBackground = true, Name = "show signal" }.Start();
     }
 
     protected override void OnFormClosed(FormClosedEventArgs e)

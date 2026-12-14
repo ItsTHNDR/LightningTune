@@ -4,6 +4,20 @@ namespace PcTuneUp;
 
 public static class Util
 {
+    /// <summary>Opens Explorer on a file (selected) or a folder. A path that's gone opens the nearest folder that still exists.</summary>
+    public static void ShowInExplorer(string path)
+    {
+        try
+        {
+            path = Environment.ExpandEnvironmentVariables(path.Trim().Trim('"'));
+            if (File.Exists(path)) { System.Diagnostics.Process.Start("explorer.exe", $"/select,\"{path}\"")?.Dispose(); return; }
+            var dir = path;
+            while (!string.IsNullOrEmpty(dir) && !Directory.Exists(dir)) dir = Path.GetDirectoryName(dir);
+            if (!string.IsNullOrEmpty(dir)) System.Diagnostics.Process.Start("explorer.exe", $"\"{dir}\"")?.Dispose();
+        }
+        catch { }
+    }
+
     /// <summary>12-hour time like 9:00AM.</summary>
     public static string Clock(DateTime t) => t.ToString("h:mmtt", System.Globalization.CultureInfo.InvariantCulture);
 

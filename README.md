@@ -30,7 +30,7 @@ Download `LightningTune.exe` from [Releases](https://github.com/ItsTHNDR/Lightni
 
 All-users startup apps and shortcuts need admin.
 
-Each tab has a **Sort** button. The gear opens **Settings**: always run as admin, run on startup, start in tray, minimize to tray, auto sort, 12 themes, your own junk folders, and **auto-clean** (Customize picks exactly which spots it deletes, logs in `%APPDATA%\PcTuneUp\autoclean.log`). Settings live in `%APPDATA%\PcTuneUp\settings.json`.
+Each tab has a **Sort** button. The gear opens **Settings**: always run as admin, run on startup, start in tray, close and minimize to tray, auto sort, 12 themes, your own junk folders, and **auto-clean** (Customize picks exactly which spots it deletes, logs in `%APPDATA%\PcTuneUp\autoclean.log`). Settings live in `%APPDATA%\PcTuneUp\settings.json`.
 
 ## Screenshots
 <table>

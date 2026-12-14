@@ -444,7 +444,7 @@ public sealed class StartupPage : Page
             var path = StartupManager.ProgramPath(e.Command);
             return new Row
             {
-                Tag = e, Selected = e.Enabled, Locked = locked,
+                Tag = e, Selected = e.Enabled, Locked = locked, OpenPath = path.Length > 0 ? path : null,
                 Title = e.Name.StartsWith("MicrosoftEdgeAutoLaunch") ? "Microsoft Edge" : e.Name,
                 Sub = (e.ForAllUsers ? "All users" + (locked ? ", needs admin to change" : "") : "Just you") + "  ·  " + path,
             };

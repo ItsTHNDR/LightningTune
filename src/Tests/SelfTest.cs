@@ -451,6 +451,23 @@ static class SelfTest
             logBox.Add("two\r\nthree");
             Check(logBox.Lines.SequenceEqual(["one", "two", "three"]), "log: lines added");
 
+            // v0.1.55: one copy at a time, a second launch wakes the first
+            if (Program.OnlyCopy(false) && Program.ShowSignal != null)
+            {
+                try
+                {
+                    using var second = System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(Environment.ProcessPath!, "--only-copy-test") { UseShellExecute = false, CreateNoWindow = true })!;
+                    second.WaitForExit(15000);
+                    bool told = Program.ShowSignal!.WaitOne(3000);
+                    Check(second.ExitCode == 1 && told, "one copy: opening it again shows the running one instead of a second copy");
+                }
+                finally { Program.LetGo(); Program.ShowSignal?.Dispose(); Program.ShowSignal = null; }
+            }
+            else Check(true, "one copy: skipped, LightningTune is open");
+            if (Program.OnlyCopyError != null) Check(false, "one copy: " + Program.OnlyCopyError);
+            var trayDefaults = new AppSettings();
+            Check(trayDefaults.CloseToTray && trayDefaults.MinimizeToTray, "tray: closing and minimizing keep it in the tray by default");
+
             // Recycle Bin query (read only)
             var rb = new RecycleBinItem { Name = "rb" };
             long rbSize = rb.Measure();

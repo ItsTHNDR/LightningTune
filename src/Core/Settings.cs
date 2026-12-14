@@ -31,6 +31,7 @@ public sealed class AppSettings
     public List<string> GamingClosed { get; set; } = [];   // what it closed, reopened on stop
     public List<SleptApp> GamingSlept { get; set; } = [];   // what it put to sleep, woken on stop
     public bool MinimizeToTray { get; set; } = true;
+    public bool CloseToTray { get; set; } = true;           // the X hides it to the tray, Exit in the tray menu quits
     public bool StartInTray { get; set; }                 // only used when Run on startup is on
     public bool TrayTipShown { get; set; }
 
