@@ -534,9 +534,18 @@ public sealed class UpdatesPage : Page
         int ok = 0;
         bool reboot = false;
         Log($"--- Updates {DateTime.Now:yyyy-MM-dd HH:mm} ---");
+        // Apps installed just for you (not for all users): their installers refuse admin, so no admin retry
+        var mine = await Task.Run(() => { try { return InstalledApps.List().Where(a => !a.AllUsers).Select(a => a.Name).ToHashSet(StringComparer.OrdinalIgnoreCase); } catch { return []; } });
         foreach (var row in picked)
         {
             var u = (AppUpdate)row.Tag!;
+            bool userScope = mine.Contains(u.Name);
+            bool AskReinstall() => (bool)Invoke(new Func<bool>(() =>
+            {
+                using var d = new ConfirmDialog($"Reinstall {u.Name}?",
+                    "This version can't update in place. It removes the old one, then installs the new one. Your settings usually stay.", null, "Reinstall");
+                return d.ShowDialog(FindForm()) == DialogResult.Yes;
+            }));
             row.Pending = true;
             row.Warn = null;
             row.Sub = "Updating...";
@@ -544,7 +553,7 @@ public sealed class UpdatesPage : Page
             Status.Text = $"Updating {u.Name}...";
             var status = new Progress<string>(s => { Status.Text = $"{u.Name}: {s}"; row.Sub = s; List.Invalidate(); });
             var log = new Progress<string>(Log);
-            var res = await Task.Run(() => Winget.UpgradeSmart(u.Id, ((IProgress<string>)status).Report, ((IProgress<string>)log).Report, Util.IsAdmin));
+            var res = await Task.Run(() => Winget.UpgradeSmart(u.Id, ((IProgress<string>)status).Report, ((IProgress<string>)log).Report, Util.IsAdmin, userScope, AskReinstall));
             row.Pending = false;
             row.Sub = u.Id;
             reboot |= res.Reboot;
@@ -553,7 +562,7 @@ public sealed class UpdatesPage : Page
                 ok++; row.Selected = false; row.Right = $"Updated to {u.Available}"; row.Dim = true; row.Locked = true;
                 Log($"{u.Name}: updated to {u.Available}" + (res.How != null ? $", worked {res.How}" : "") + (res.Reboot ? ", restart to finish" : ""));
             }
-            else { row.Warn = $"Update failed, {res.Why}"; Log($"{u.Name}: failed, {res.Why}"); }
+            else { row.Warn = res.Why == "open the app, it updates itself" ? "Open the app, it updates itself" : $"Update failed, {res.Why}"; Log($"{u.Name}: failed, {res.Why}"); }
             List.Invalidate();
         }
         if (reboot) Log("Restart your PC to finish some updates");

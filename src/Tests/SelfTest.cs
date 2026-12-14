@@ -376,6 +376,10 @@ static class SelfTest
                   && !planAdmin.Any(s => s.Elevated) && planHash.Count == 1 && planHash[0].RefreshList
                   && Winget.Plan("A.B", UpgradeProblem.InUse, false).Count == 0 && Winget.Plan("A.B", UpgradeProblem.Cancelled, false).Count == 0,
                 "app updates: retries fit the problem, none when the app is open or you cancelled");
+            var planTech = Winget.Plan("A.B", UpgradeProblem.InstallTech, isAdmin: false);
+            var planMine = Winget.Plan("A.B", UpgradeProblem.Other, isAdmin: false, userScope: true);
+            Check(planTech.Count == 1 && planTech[0].Reinstall && !planMine.Any(s => s.Elevated) && planMine.Count == 3,
+                "app updates: new installer type gets a reinstall, apps installed just for you never retry as admin");
             Check(new[] { planOther, planAdmin, planHash }.SelectMany(x => x).All(s => !s.Args.Contains("ignore-security-hash")), "app updates: never skips the installer checksum");
 
             // v0.1.5: Device Manager

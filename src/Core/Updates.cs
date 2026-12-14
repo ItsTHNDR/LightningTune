@@ -60,16 +60,38 @@ public static class Winget
     /// <summary>
     /// Updates one app and, if winget fails, tries other ways that fit the error: refresh winget's app list,
     /// replace the old version, run as admin, then the app's own installer window. Never skips the installer's checksum.
+    /// When the new version installs a different way, the only way is a reinstall (remove old, install new), which
+    /// asks first. Apps installed just for you (userScope) never get the admin retry, their installers refuse admin.
     /// </summary>
-    public static UpgradeOutcome UpgradeSmart(string id, Action<string> status, Action<string> log, bool isAdmin)
+    public static UpgradeOutcome UpgradeSmart(string id, Action<string> status, Action<string> log, bool isAdmin,
+        bool userScope = false, Func<bool>? askReinstall = null)
     {
         var (code, output) = Run(UpgradeArgs(id) + " --silent --disable-interactivity", null);
         var first = Classify(code, output);
         if (first is UpgradeProblem.None or UpgradeProblem.RebootNeeded) return new(true, null, first == UpgradeProblem.RebootNeeded, null);
         log($"  first try: {Explain(first)} ({CodeText(code)})");
         var last = first;
-        foreach (var step in Plan(id, first, isAdmin))
+        foreach (var step in Plan(id, first, isAdmin, userScope))
         {
+            if (step.Reinstall)
+            {
+                if (askReinstall?.Invoke() != true) { log("  reinstall skipped"); return new(false, null, false, "it needs a reinstall, you skipped it"); }
+                status("Removing the old version...");
+                log("  reinstalling: removing the old version");
+                (code, output) = Run($"uninstall --id \"{id}\" --exact --silent --accept-source-agreements --disable-interactivity", null);
+                if (Classify(code, output) is not (UpgradeProblem.None or UpgradeProblem.RebootNeeded))
+                {
+                    log($"  couldn't remove it ({CodeText(code)}), nothing changed");
+                    return new(false, null, false, "couldn't remove the old version, nothing changed");
+                }
+                status("Installing the new version...");
+                log("  installing the new version");
+                (code, output) = Run($"install --id \"{id}\" --exact --silent --accept-package-agreements --accept-source-agreements --disable-interactivity", null);
+                last = Classify(code, output);
+                if (last is UpgradeProblem.None or UpgradeProblem.RebootNeeded) return new(true, step.Label, last == UpgradeProblem.RebootNeeded, null);
+                log($"  install didn't work: {Explain(last)} ({CodeText(code)})");
+                return new(false, null, false, "the old version is removed but the new one didn't install, get it from the app's website");
+            }
             status($"Trying again, {step.Label}...");
             log($"  trying again, {step.Label}");
             if (step.RefreshList) Run("source update --disable-interactivity", null);
@@ -79,22 +101,26 @@ public static class Winget
             log($"  didn't work: {Explain(last)} ({CodeText(code)})");
             if (last is UpgradeProblem.Cancelled or UpgradeProblem.InUse) break;   // you said no, or the app is open: stop asking
         }
+        if (userScope && last is not (UpgradeProblem.InUse or UpgradeProblem.Cancelled or UpgradeProblem.NoNetwork or UpgradeProblem.DiskFull))
+            return new(false, null, false, "open the app, it updates itself");
         return new(false, null, false, Explain(last));
     }
 
     /// <summary>What to try after the first failure. Empty = nothing else would help (app open, no internet, cancelled...).</summary>
-    public static List<UpgradeStep> Plan(string id, UpgradeProblem first, bool isAdmin)
+    public static List<UpgradeStep> Plan(string id, UpgradeProblem first, bool isAdmin, bool userScope = false)
     {
         var steps = new List<UpgradeStep>();
         if (first is UpgradeProblem.None or UpgradeProblem.RebootNeeded or UpgradeProblem.InUse or UpgradeProblem.Cancelled
             or UpgradeProblem.DiskFull or UpgradeProblem.NoNetwork or UpgradeProblem.Blocked) return steps;
         string a = UpgradeArgs(id);
+        if (first == UpgradeProblem.InstallTech)   // winget never upgrades across installer types, retries can't help
+            return [new("by reinstalling", "", Reinstall: true)];
         if (first is UpgradeProblem.HashMismatch or UpgradeProblem.NotApplicable or UpgradeProblem.Other)
             steps.Add(new("with a fresh app list", a + " --silent --force --disable-interactivity", RefreshList: true));
         if (first == UpgradeProblem.HashMismatch) return steps;   // the download didn't match: never install it anyway
-        if (first is UpgradeProblem.InstallTech or UpgradeProblem.NotApplicable or UpgradeProblem.Other)
+        if (first is UpgradeProblem.NotApplicable or UpgradeProblem.Other)
             steps.Add(new("replacing the old version", a + " --silent --force --uninstall-previous --disable-interactivity"));
-        if (!isAdmin) steps.Add(new("as admin", a + " --silent --force --disable-interactivity", Elevated: true));
+        if (!isAdmin && !userScope) steps.Add(new("as admin", a + " --silent --force --disable-interactivity", Elevated: true));
         steps.Add(new("with the app's own installer window", a + " --interactive --force"));
         return steps;
     }
@@ -182,7 +208,7 @@ public static class Winget
 
 public enum UpgradeProblem { None, InUse, Cancelled, HashMismatch, InstallTech, NotApplicable, DiskFull, NoNetwork, Blocked, NeedsAdmin, RebootNeeded, Other }
 
-public sealed record UpgradeStep(string Label, string Args, bool Elevated = false, bool RefreshList = false);
+public sealed record UpgradeStep(string Label, string Args, bool Elevated = false, bool RefreshList = false, bool Reinstall = false);
 
 /// <summary>How an update went. How = the retry that worked (null if the first try did).</summary>
 public sealed record UpgradeOutcome(bool Ok, string? How, bool Reboot, string? Why);
