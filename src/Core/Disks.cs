@@ -65,3 +65,52 @@ public static class Disks
         return list;
     }
 }
+
+/// <summary>Fixes for a drive letter, all from Windows' own tools (Repair-Volume = chkdsk, Optimize-Volume = TRIM or defrag). Need admin.</summary>
+public static class DiskFix
+{
+    static string Letter(string l) => l.TrimEnd(':', '\\').ToUpperInvariant();
+
+    /// <summary>Online scan, changes nothing. Returns NoErrorsFound, ScanErrorsFound, ... or an error line.</summary>
+    public static string Scan(string letter) =>
+        Last(PowerShell.Run($"try {{ [string](Repair-Volume -DriveLetter {Letter(letter)} -Scan -ErrorAction Stop) }} catch {{ 'Error: ' + $_.Exception.Message }}", 3_600_000));
+
+    /// <summary>
+    /// Fixes what the scan found. Spot fix takes the drive offline for a few seconds; Windows' own drive can't go
+    /// offline, so its fix is set up for the next restart instead.
+    /// </summary>
+    public static string Fix(string letter)
+    {
+        string l = Letter(letter);
+        bool system = string.Equals(Path.GetPathRoot(Environment.SystemDirectory)?.TrimEnd(':', '\\'), l, StringComparison.OrdinalIgnoreCase);
+        if (system)
+        {
+            // Same as chkdsk C: /f answering "yes" to "check at next restart?"
+            var outp = PowerShell.Run($"'Y' | chkdsk {l}: /f 2>&1 | Out-String", 300_000);
+            return outp.Contains("next time the system restarts", StringComparison.OrdinalIgnoreCase) || outp.Contains("restart", StringComparison.OrdinalIgnoreCase)
+                ? "ScheduledForRestart" : "Error: " + Last(outp);
+        }
+        return Last(PowerShell.Run($"try {{ [string](Repair-Volume -DriveLetter {l} -SpotFix -ErrorAction Stop) }} catch {{ 'Error: ' + $_.Exception.Message }}", 3_600_000));
+    }
+
+    /// <summary>TRIM on SSDs, defrag on hard drives (Windows picks). Returns "" when it went fine.</summary>
+    public static string Optimize(string letter)
+    {
+        var outp = PowerShell.Run($"try {{ Optimize-Volume -DriveLetter {Letter(letter)} -ErrorAction Stop; 'OK' }} catch {{ 'Error: ' + $_.Exception.Message }}", 3_600_000);
+        return Last(outp) == "OK" ? "" : Last(outp);
+    }
+
+    /// <summary>Plain words for Repair-Volume's answers.</summary>
+    public static string Say(string result) => result switch
+    {
+        "NoErrorsFound" => "no errors",
+        "ScanErrorsFound" or "SpotFixNeeded" => "found errors, hit Fix errors",
+        "Repaired" or "NoErrorsFoundAfterRepair" => "fixed",
+        "ScheduledForRestart" => "fix runs at your next restart",
+        "OfflineScanAndFixNeeded" => "needs a deeper fix, try Fix errors",
+        "" => "done",
+        _ => result.StartsWith("Error: ") ? result[7..] : result,
+    };
+
+    static string Last(string s) => s.Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries).LastOrDefault() ?? "";
+}

@@ -16,7 +16,12 @@ public abstract class Page : PaintedControl
     public string? Badge { get; protected set; }
     public int? Count { get; protected set; }
     public bool Loaded { get; private set; }
-    public bool Busy { get; private set; }
+    bool busy;
+    public virtual bool Busy => busy;
+    /// <summary>Name on its tab when it sits inside a TabHost (Startup > Services...).</summary>
+    public virtual string TabName => Title;
+    /// <summary>Small note next to the tab name, like a count.</summary>
+    public virtual string TabNote => "";
     public Action<string> Log { get; set; } = _ => { };
     public event Action? Changed;
     /// <summary>A scan or action on this tab just finished (the app uses it to look for a new release).</summary>
@@ -140,9 +145,11 @@ public abstract class Page : PaintedControl
 
     protected void RaiseChanged() => Changed?.Invoke();
 
+    protected void RaiseScanFinished() => ScanFinished?.Invoke();
+
     protected void SetBusy(bool on)
     {
-        Busy = on;
+        busy = on;
         foreach (var b in Buttons) b.Enabled = !on;
         List.Frozen = on;   // not Enabled = false: a disabled list can't scroll
         List.Invalidate();
@@ -187,6 +194,7 @@ public sealed class CleanerPage : Page
     List<JunkItem> items = [];
     readonly Dictionary<JunkItem, Row> rows = [];
     bool building, rescanQueued;
+    readonly HashSet<string> cleanedNow = [];   // cleaned this session: shown unticked until you tick them again
     readonly SegmentTabs cats = new();
     JunkCategory active = JunkCategory.Disk;
 
@@ -218,6 +226,7 @@ public sealed class CleanerPage : Page
     long SelectedTotal() => items.Where(i => i.Category == active && i.Selected && i.LastBlocker == null && Allowed(i)).Sum(i => i.LastSize);
 
     static bool Allowed(JunkItem i) => !i.RequiresAdmin || Util.IsAdmin;
+    static string Items(int n) => $"{n} item{(n == 1 ? "" : "s")}";
 
     protected override void OnSelectionChanged()
     {
@@ -228,6 +237,7 @@ public sealed class CleanerPage : Page
             foreach (var (it, r) in rows)
             {
                 it.Selected = r.Selected;
+                if (cleanedNow.Contains(it.Id)) { if (!it.Selected) continue; cleanedNow.Remove(it.Id); }   // unticked after cleaning: not a new choice to save
                 if (Allowed(it) && s.Ticked(it) != it.Selected) { s.CleanerChoices[it.Id] = it.Selected; changed = true; }
             }
             if (changed) s.Save();
@@ -239,6 +249,12 @@ public sealed class CleanerPage : Page
     void UpdateHero()
     {
         if (items.Count == 0 || items.Any(i => rows[i].Pending)) { HeroValue = "Scanning"; HeroLabel = "checking junk spots..."; return; }
+        if (active == JunkCategory.Privacy)
+        {
+            HeroValue = items.Where(i => i.Category == active && i.Selected).Sum(i => i.LastCount).ToString();
+            HeroLabel = "privacy items selected, never auto-cleaned";
+            return;
+        }
         HeroValue = Report.Fmt(SelectedTotal());
         HeroLabel = $"selected in {active}, {Report.Fmt(items.Where(Allowed).Sum(i => i.LastSize))} found in all";
     }
@@ -262,7 +278,7 @@ public sealed class CleanerPage : Page
         foreach (var it in items)
         {
             bool allowed = Allowed(it);
-            it.Selected = allowed && s.Ticked(it);
+            it.Selected = allowed && s.Ticked(it) && !cleanedNow.Contains(it.Id);
             rows[it] = new Row
             {
                 Tag = it, Title = it.Name, Sub = it.Note, Selected = it.Selected, Pending = true,
@@ -290,7 +306,8 @@ public sealed class CleanerPage : Page
         cats.Items = Enum.GetValues<JunkCategory>().Select(c =>
         {
             var mine = items.Where(i => i.Category == c && Allowed(i)).ToList();
-            string note = items.Count == 0 || items.Any(i => i.Category == c && rows[i].Pending) ? "" : Report.Fmt(mine.Sum(i => i.LastSize));
+            string note = items.Count == 0 || items.Any(i => i.Category == c && rows[i].Pending) ? ""
+                : c == JunkCategory.Privacy ? mine.Sum(i => i.LastCount).ToString() : Report.Fmt(mine.Sum(i => i.LastSize));
             return (c.ToString(), note);
         }).ToList();
         cats.Invalidate();
@@ -303,8 +320,8 @@ public sealed class CleanerPage : Page
         long max = Math.Max(1, items.Max(i => i.LastSize));
         foreach (var (it, r) in rows)
         {
-            r.Right = Report.Fmt(it.LastSize);
-            r.Bar = it.LastSize > 0 ? (float)it.LastSize / max : 0;
+            r.Right = it.ShowsCount ? Items(it.LastCount) : Report.Fmt(it.LastSize);
+            r.Bar = it.ShowsCount ? -1 : it.LastSize > 0 ? (float)it.LastSize / max : 0;
             if (r.Locked) continue;
             r.Dim = it.LastBlocker != null;
             r.Warn = it.LastBlocker != null ? $"{AppName(it.LastBlocker)} is open, close it to clean this" : null;
@@ -351,7 +368,7 @@ public sealed class CleanerPage : Page
         var picked = items.Where(i => i.Category == active && i.Selected && Allowed(i)).ToList();
         if (picked.Count == 0) { Status.Text = "Nothing ticked"; return; }
         string? warn = picked.Any(i => i is RecycleBinItem) ? "The Recycle Bin gets emptied for good. No undo." : null;
-        using (var dlg = new ConfirmDialog($"Clean {Report.Fmt(SelectedTotal())}?",
+        using (var dlg = new ConfirmDialog(active == JunkCategory.Privacy ? $"Clear {picked.Count} privacy list{(picked.Count == 1 ? "" : "s")}?" : $"Clean {Report.Fmt(SelectedTotal())}?",
                    $"Deletes junk from {picked.Count} spots. Anything in use gets skipped.", warn))
             if (dlg.ShowDialog(FindForm()) != DialogResult.Yes) return;
 
@@ -359,6 +376,7 @@ public sealed class CleanerPage : Page
         var before = Report.FreeSpace();
         long freed = 0;
         Log($"--- Clean {DateTime.Now:yyyy-MM-dd} {Util.Clock(DateTime.Now)} ---");
+        foreach (var it in picked) cleanedNow.Add(it.Id);
         foreach (var it in picked)
         {
             Status.Text = $"Cleaning {it.Name}...";
@@ -366,6 +384,7 @@ public sealed class CleanerPage : Page
             freed += r.FreedBytes;
             Log(r.SkippedReason != null
                 ? $"{it.Name}: skipped, {r.SkippedReason}"
+                : it.ShowsCount ? $"{it.Name}: cleared {Items(r.Cleared)}"
                 : $"{it.Name}: freed {Report.Fmt(r.FreedBytes)}" + (r.FilesInUse > 0 ? $" ({r.FilesInUse} files in use, left alone)" : ""));
         }
         var after = Report.FreeSpace();
@@ -383,6 +402,7 @@ public sealed class CleanerPage : Page
 public sealed class StartupPage : Page
 {
     public override string Title => "Startup";
+    public override string TabName => "Apps";
 
     public StartupPage()
     {
@@ -463,6 +483,17 @@ public sealed class UpdatesPage : Page
 
     public UpdatesPage()
     {
+        List.IgnoreClicked += r =>
+        {
+            var u = (AppUpdate)r.Tag!;
+            Ignore.Add(Ignore.Apps, u.Id, u.Name, $"{u.Current} → {u.Available}");
+            List.Rows.Remove(r);
+            List.Invalidate();
+            Log($"{u.Name}: ignored, undo it in Settings > Ignored");
+            OnSelectionChanged();
+            RaiseChanged();
+        };
+        Ignore.Changed += () => { if (Ready && !Busy) _ = RefreshAsync(); };
         List.EmptyText = "Checking for updates...";
         AddSelectAll();
         AddSort();
@@ -510,9 +541,9 @@ public sealed class UpdatesPage : Page
         Status.Text = "Asking winget...";
         RaiseChanged();
         (var updates, error) = await Task.Run(Winget.ListUpdates);
-        List.Rows = updates.Select(u => new Row
+        List.Rows = updates.Where(u => !Ignore.Has(Ignore.Apps, u.Id)).Select(u => new Row
         {
-            Tag = u, Title = u.Name, Sub = u.Id, Right = $"{u.Current}  →  {u.Available}",
+            Tag = u, Title = u.Name, Sub = u.Id, Right = $"{u.Current}  →  {u.Available}", CanIgnore = true,
         }).ToList();
         List.EmptyText = error ?? "Everything is up to date";
         List.ScrollToTop();
@@ -566,6 +597,7 @@ public sealed class UpdatesPage : Page
             else { row.Warn = res.Why == "open the app, it updates itself" ? "Open the app, it updates itself" : $"Update failed, {res.Why}"; Log($"{u.Name}: failed, {res.Why}"); }
             List.Invalidate();
         }
+        foreach (var r in List.Rows) r.Selected = false;   // action done: ticks cleared
         if (reboot) Log("Restart your PC to finish some updates");
         Status.Text = $"Updated {ok} of {picked.Count}. Hit Rescan to refresh the list.";
         Badge = ok > 0 ? $"Updated {ok} app{(ok == 1 ? "" : "s")}" : null;
@@ -577,6 +609,7 @@ public sealed class UpdatesPage : Page
 public sealed class ShortcutsPage : Page
 {
     public override string Title => "Shortcuts";
+    public override string TabName => "Broken shortcuts";
 
     public ShortcutsPage()
     {
@@ -651,6 +684,8 @@ public sealed class ShortcutsPage : Page
         }
         SetBusy(false);
         await RefreshAsync();
+        foreach (var r in List.Rows) r.Selected = false;   // action done: ticks cleared
+        List.Invalidate();
         Badge = ok > 0 ? $"Removed {ok} shortcut{(ok == 1 ? "" : "s")}" : null;
         RaiseChanged();
     }
@@ -664,10 +699,13 @@ public sealed class DiskHealthPage : Page
     public DiskHealthPage()
     {
         SetTop(drives);
-        List.Mode = RowMode.Plain;
+        List.Mode = RowMode.Check;
         List.ShowBars = true;
         List.EmptyText = "Reading your disks...";
         AddSort();
+        AddButton("Scan for errors", false, () => RunFix("Scan"));
+        AddButton("Fix errors", false, () => RunFix("Fix"));
+        AddButton("Optimize", false, () => RunFix("Optimize"));
         AddButton("Rescan", false, RefreshAsync);
         Subtitle = Util.IsAdmin ? "Your disks, health from Windows" : "Your disks. Run as admin to see temperature and wear";
         HeroValue = "...";
@@ -684,6 +722,8 @@ public sealed class DiskHealthPage : Page
     static string Letters(Row r) => ((DiskInfo)r.Tag!).Letters.FirstOrDefault() ?? "~";
 
     List<(DiskInfo D, long Free, long Total)> last = [];
+    /// <summary>Disk temperatures from the last check (admin only), for the tray icon.</summary>
+    public static List<int> LastTemps { get; private set; } = [];
 
     public override HealthCheck? CheckHealth()
     {
@@ -733,6 +773,7 @@ public sealed class DiskHealthPage : Page
         foreach (var di in DriveInfo.GetDrives())
             try { if (di.IsReady) space[di.Name.TrimEnd('\\')] = (di.AvailableFreeSpace, di.TotalSize); } catch { }
 
+        LastTemps = disks.Where(d => d.Temp != null).Select(d => d.Temp!.Value).ToList();   // tray hover text
         last = disks.Select(d => (d, d.Letters.Sum(l => space.TryGetValue(l, out var s) ? s.Free : 0),
                                      d.Letters.Sum(l => space.TryGetValue(l, out var s) ? s.Total : 0))).ToList();
         List.Rows = disks.Select(d =>
@@ -744,7 +785,7 @@ public sealed class DiskHealthPage : Page
             bool low = total > 0 && free < total * 0.10;
             return new Row
             {
-                Tag = d, Title = d.Name.Length > 0 ? d.Name : $"Disk {d.Number}", Sub = Describe(d, free, total), Selected = true,
+                Tag = d, Title = d.Name.Length > 0 ? d.Name : $"Disk {d.Number}", Sub = Describe(d, free, total),
                 Right = d.Health.Length > 0 ? d.Health : "Unknown",
                 RightColor = d.IsHealthy ? Theme.Good : warn ? Theme.Warning : bad ? Theme.Critical : Theme.TextSecondary,
                 Bar = total > 0 ? (float)(total - free) / total : 0,
@@ -765,6 +806,39 @@ public sealed class DiskHealthPage : Page
         SetBusy(false);
         RaiseChanged();
     }
+
+    /// <summary>Scan, Fix or Optimize the drives on the ticked disks.</summary>
+    async Task RunFix(string what)
+    {
+        if (!Util.IsAdmin) { Status.Text = "Needs admin, hit Run as admin first"; return; }
+        var picked = List.Rows.Where(r => r.Selected).ToList();
+        var letters = picked.SelectMany(r => ((DiskInfo)r.Tag!).Letters).Distinct().ToList();
+        if (letters.Count == 0) { Status.Text = picked.Count == 0 ? "Tick a disk first" : "Those disks have no drive letters"; return; }
+        string on = string.Join(" ", letters);
+        var (title, body, ok) = what switch
+        {
+            "Scan" => ($"Scan {on} for errors?", "Windows checks the file system while you keep working. Nothing gets changed. Big drives take a while.", "Scan"),
+            "Fix" => ($"Fix errors on {on}?", "Windows repairs the file system. Other drives go offline for a few seconds, so close files on them. Your Windows drive gets fixed at your next restart.", "Fix"),
+            _ => ($"Optimize {on}?", "SSDs get TRIM, hard drives get defragged, Windows picks. Defrag can take a long time on a big hard drive.", "Optimize"),
+        };
+        using (var dlg = new ConfirmDialog(title, body, null, ok))
+            if (dlg.ShowDialog(FindForm()) != DialogResult.Yes) return;
+
+        SetBusy(true);
+        if (what == "Fix") { Status.Text = "Making a restore point..."; if (await RestorePoint.BeforeAsync("fix disk errors") is { } rp) Log(rp); }
+        foreach (var l in letters)
+        {
+            Status.Text = what switch { "Scan" => $"Scanning {l}...", "Fix" => $"Fixing {l}...", _ => $"Optimizing {l}..." };
+            string result = await Task.Run(() => what switch { "Scan" => DiskFix.Scan(l), "Fix" => DiskFix.Fix(l), _ => DiskFix.Optimize(l) });
+            Log($"{l} {what.ToLowerInvariant()}: {DiskFix.Say(result)}");
+        }
+        foreach (var r in List.Rows) r.Selected = false;   // action done: ticks cleared
+        SetBusy(false);
+        Status.Text = "Done, see the log below";
+        await RefreshAsync();
+        foreach (var r in List.Rows) r.Selected = false;
+        List.Invalidate();
+    }
 }
 
 public sealed class DriverUpdatesPage : Page
@@ -773,9 +847,21 @@ public sealed class DriverUpdatesPage : Page
 
     public DriverUpdatesPage()
     {
+        List.IgnoreClicked += r =>
+        {
+            if (r.Tag is not DriverUpdate d) return;
+            Ignore.Add(Ignore.Drivers, d.Name, d.Name, d.NewVersion != null ? $"version {d.NewVersion}" : d.Class);
+            List.Rows.Remove(r);
+            List.Invalidate();
+            Log($"{d.Name}: ignored, undo it in Settings > Ignored");
+            OnSelectionChanged();
+            RaiseChanged();
+        };
+        Ignore.Changed += () => { if (Ready && !Busy) _ = RefreshAsync(); };
         List.EmptyText = "Checking Windows Update for drivers...";
         AddSelectAll();
         AddSort();
+        AddButton("Back up drivers", false, BackupAsync);
         AddButton("Rescan", false, RefreshAsync);
         AddButton("Install selected", true, InstallAsync);
         Subtitle = "Driver updates from Windows Update, plus Device Manager problems";
@@ -867,9 +953,9 @@ public sealed class DriverUpdatesPage : Page
             Warn = Util.IsAdmin ? $"Device Manager: it {DeviceManager.Explain(p.Code)}" : "Not working, hit Run as admin to fix",
             Locked = !Util.IsAdmin, Selected = Util.IsAdmin,
         }).ToList();
-        rows.AddRange(found.Select(d => new Row
+        rows.AddRange(found.Where(d => !Ignore.Has(Ignore.Drivers, d.Name)).Select(d => new Row
         {
-            Tag = d, Title = d.Name, Sub = (FixesFor(d) is { } fixes ? $"Fixes {fixes}  ·  " : "") + Describe(d),
+            Tag = d, CanIgnore = true, Title = d.Name, Sub = (FixesFor(d) is { } fixes ? $"Fixes {fixes}  ·  " : "") + Describe(d),
             Right = d.Installed != null && d.NewVersion != null ? $"{d.Installed}  →  {d.NewVersion}" : d.NewVersion ?? "",
             Locked = !Util.IsAdmin, Warn = Util.IsAdmin ? null : "Needs admin, hit Run as admin to install",
         }));
@@ -883,7 +969,28 @@ public sealed class DriverUpdatesPage : Page
         RaiseChanged();
     }
 
+    /// <summary>Saves every driver that didn't come with Windows to Documents\LightningTune\Driver backups.</summary>
+    async Task BackupAsync()
+    {
+        if (!Util.IsAdmin) { Status.Text = "Backing up drivers needs admin, hit Run as admin"; return; }
+        SetBusy(true);
+        Status.Text = "Saving every driver that didn't come with Windows... (a minute or two)";
+        var (dir, n, err) = await Task.Run(DriverBackup.All);
+        if (n > 0)
+        {
+            Log($"Saved {n} drivers to {dir}");
+            Log("To roll one back: Device Manager > the device > Update driver > Browse my computer > pick that folder");
+            Util.ShowInExplorer(dir);
+            Status.Text = $"Saved {n} drivers";
+            Badge = $"Backed up {n} drivers";
+        }
+        else Status.Text = "Couldn't back up drivers: " + err;
+        SetBusy(false);
+        RaiseChanged();
+    }
+
     async Task InstallAsync()
+
     {
         var picked = List.Rows.Where(r => r.Selected && !r.Locked).ToList();
         if (picked.Count == 0) { Status.Text = Util.IsAdmin ? "Nothing ticked" : "Installing drivers needs admin, hit Run as admin"; return; }
@@ -902,6 +1009,16 @@ public sealed class DriverUpdatesPage : Page
         foreach (var r in picked) { r.Pending = true; r.Warn = null; }
         List.Invalidate();
         Log($"--- Drivers {DateTime.Now:yyyy-MM-dd} {Util.Clock(DateTime.Now)} ---");
+        Status.Text = "Making a restore point...";
+        if (await RestorePoint.BeforeAsync("install drivers") is { } rp) Log(rp);
+        if (drivers.Count > 0 && AppSettings.Current.DriverBackupFirst)
+        {
+            Status.Text = "Saving the drivers you have now...";
+            var hw = drivers.Select(r => ((DriverUpdate)r.Tag!).HardwareId).ToList();
+            var (dir, n, err) = await Task.Run(() => DriverBackup.For(hw));
+            if (n > 0) Log($"Saved the old driver{(n == 1 ? "" : "s")} ({n}) to {dir}");
+            else if (err != null) Log("No driver backup: " + err);
+        }
         int ok = 0;
         bool reboot = false;
         if (drivers.Count > 0)
@@ -957,6 +1074,7 @@ public sealed class DriverUpdatesPage : Page
             }
             List.Invalidate();
         }
+        foreach (var r in List.Rows) r.Selected = false;   // action done: ticks cleared
         if (reboot) Log("Restart your PC to finish installing drivers");
         Status.Text = $"Done, {ok} of {picked.Count} worked." + (reboot ? " Restart your PC to finish." : "");
         Badge = ok > 0 ? $"Fixed {ok} driver{(ok == 1 ? "" : "s")}" : null;

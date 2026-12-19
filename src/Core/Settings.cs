@@ -26,14 +26,19 @@ public sealed class AppSettings
     public DateTime? LastSeenAutoClean { get; set; }
     public string? LastVersionSeen { get; set; }          // for the What's new popup
     public string? BigFilesDrive { get; set; }
-    public List<string> GamingApps { get; set; } = [];     // exe paths gaming mode closes
-    public bool GamingOn { get; set; }
-    public List<string> GamingClosed { get; set; } = [];   // what it closed, reopened on stop
-    public List<SleptApp> GamingSlept { get; set; } = [];   // what it put to sleep, woken on stop
     public bool MinimizeToTray { get; set; } = true;
     public bool CloseToTray { get; set; } = true;           // the X hides it to the tray, Exit in the tray menu quits
     public bool StartInTray { get; set; }                 // only used when Run on startup is on
     public bool TrayTipShown { get; set; }
+    public List<IgnoredItem> Ignored { get; set; } = [];   // updates you said to skip (App/Driver Updates)
+    public List<CustomTheme> CustomThemes { get; set; } = [];   // themes you made (Create Theme)
+    public bool RestorePointFirst { get; set; } = true;     // before drivers, disk fixes, removing apps, services, network reset
+    public DateTime? LastRestorePoint { get; set; }
+    public bool DriverBackupFirst { get; set; } = true;     // saves the old driver before Driver Updates installs a new one
+    public Dictionary<string, string> ServiceModes { get; set; } = [];   // how a service started before we turned it off
+    public bool TrayStats { get; set; } = true;               // hover the tray icon for CPU, RAM, GPU
+    public string BackgroundChecks { get; set; } = "Daily";  // Off, Daily, Weekly: updates, drivers and disks while it sits in the tray
+    public DateTime? LastBackgroundCheck { get; set; }
 
     /// <summary>Old (v0.1.0) saved ticks: a list of names from the fixed list. Read for carry-over only.</summary>
     public List<string>? CleanerTicks { get; set; }
@@ -86,14 +91,21 @@ public sealed class AppSettings
 public static class AutoStart
 {
     const string RunKey = @"Software\Microsoft\Windows\CurrentVersion\Run";
-    const string ValueName = "PcTuneUp";   // kept from the old name so existing setups keep working
+    const string ApprovedKey = @"Software\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved\Run";   // Task Manager's on/off flags
+    const string ValueName = "LightningTune";
+    const string OldName = "PcTuneUp";   // pre-0.1.56 name; an old "off" flag on it kept LightningTune from starting
+
+    static string Approved(string? keyPath) => keyPath == null ? ApprovedKey : keyPath + @"\Approved";
 
     public static bool Set(bool on, string? keyPath = null)
     {
         try
         {
             using var k = Registry.CurrentUser.CreateSubKey(keyPath ?? RunKey, writable: true);
-            if (on) k.SetValue(ValueName, $"\"{Environment.ProcessPath}\" --startup");
+            using var a = Registry.CurrentUser.OpenSubKey(Approved(keyPath), writable: true);
+            k.DeleteValue(OldName, false);
+            a?.DeleteValue(OldName, false);
+            if (on) { k.SetValue(ValueName, $"\"{Environment.ProcessPath}\" --startup"); a?.DeleteValue(ValueName, false); }   // no flag = on
             else k.DeleteValue(ValueName, false);
             return true;
         }
@@ -103,7 +115,15 @@ public static class AutoStart
     public static bool IsSet(string? keyPath = null)
     {
         using var k = Registry.CurrentUser.OpenSubKey(keyPath ?? RunKey);
-        return k?.GetValue(ValueName) != null;
+        return k?.GetValue(ValueName) != null || k?.GetValue(OldName) != null;
+    }
+
+    /// <summary>Moves an old "PcTuneUp" entry to "LightningTune", pointing at this exe. Returns true if it moved one.</summary>
+    public static bool Migrate(string? keyPath = null)
+    {
+        using (var k = Registry.CurrentUser.OpenSubKey(keyPath ?? RunKey))
+            if (k?.GetValue(OldName) == null) return false;
+        return Set(true, keyPath);
     }
 }
 
@@ -183,7 +203,7 @@ public static class AutoCleanTask
 public static class AutoClean
 {
     /// <summary>Spots auto-clean can use: everything found except admin-only ones (the scheduled run isn't elevated).</summary>
-    public static List<JunkItem> Candidates(AppSettings s) => Catalog.Discover(s).Where(i => !i.RequiresAdmin).ToList();
+    public static List<JunkItem> Candidates(AppSettings s) => Catalog.Discover(s).Where(i => !i.RequiresAdmin && i.Category != JunkCategory.Privacy).ToList();   // privacy never runs on its own
 
     public static List<JunkItem> Plan(AppSettings s) => Candidates(s).Where(s.AutoCleans).ToList();
 
@@ -209,5 +229,37 @@ public static class AutoClean
         s.LastAutoCleanFreed = freed;
         s.Save();
         return 0;
+    }
+}
+
+/// <summary>An update you chose to ignore. Where = the tab it was in, Key = what it's matched by (winget id, driver name).</summary>
+public sealed record IgnoredItem(string Where, string Key, string Name, string Detail, DateTime When);
+
+/// <summary>Ignore list shared by App Updates, Driver Updates and the Ignored window in Settings.</summary>
+public static class Ignore
+{
+    public const string Apps = "App Updates", Drivers = "Driver Updates";
+
+    /// <summary>Fires when the list changes, so the tabs can show or hide items again.</summary>
+    public static event Action? Changed;
+
+    public static bool Has(string where, string key) =>
+        AppSettings.Current.Ignored.Any(i => i.Where == where && i.Key.Equals(key, StringComparison.OrdinalIgnoreCase));
+
+    public static void Add(string where, string key, string name, string detail)
+    {
+        var s = AppSettings.Current;
+        if (Has(where, key)) return;
+        s.Ignored.Add(new IgnoredItem(where, key, name, detail, DateTime.Now));
+        s.Save();
+    }
+
+    public static void Remove(IEnumerable<IgnoredItem> items)
+    {
+        var s = AppSettings.Current;
+        var gone = items.ToHashSet();
+        if (s.Ignored.RemoveAll(gone.Contains) == 0) return;
+        s.Save();
+        Changed?.Invoke();
     }
 }

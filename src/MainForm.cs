@@ -28,15 +28,17 @@ public sealed class MainForm : Form
     readonly bool shotDialog;
 
     Page Active => pages[tabs.Active];
+    static TabHost StorageTab() { var s = new StorageState(); return new TabHost("Storage", new BigFilesPage(s), new FoldersPage(s), new DuplicatesPage(s), new EmptyFoldersPage(s)); }
     static string AdminText => Util.IsAdmin ? "Admin mode" : "Run as admin";
 
     public MainForm(string? shotPath = null, int shotTab = 0, bool shotDialog = false, bool startMinimized = false, bool startInTray = false)
     {
         pages =
         [
-            home, new CleanerPage(), new BigFilesPage(), new UninstallerPage(), new StartupPage(), new GamingPage(),
-            new UpdatesPage(), new DriverUpdatesPage(), new ShortcutsPage(), new DiskHealthPage(),
+            home, new CleanerPage(), StorageTab(), new TabHost("Uninstaller", new UninstallerPage(), new BloatwarePage()), new TabHost("Startup", new StartupPage(), new ServicesPage()),
+            new UpdatesPage(), new DriverUpdatesPage(), new TabHost("Shortcuts", new ShortcutsPage(), new ContextMenuPage()), new DiskHealthPage(), new NetworkPage(),
         ];
+        if (BatteryReport.HasBattery) pages.Add(new BatteryPage());
         home.Others = pages.Skip(1).ToList();
         home.GoTo += p => tabs.Select(pages.IndexOf(p));
         this.shotPath = shotPath;
@@ -105,10 +107,10 @@ public sealed class MainForm : Form
             if (this.startInTray) HideToTray(quiet: true);
             if (this.shotPath == null) tray.Visible = true;   // always in the tray while open
             if (this.shotPath == null) ListenForShow();
+            if (this.shotPath == null && AutoStart.Migrate()) log.Add("Fixed Run on startup, it starts with Windows again");   // old PcTuneUp entry was switched off
             if (this.shotPath == null) _ = CheckUpdateAsync(true);
-            if (this.shotPath == null) { updateTimer.Tick += (_, _) => _ = CheckUpdateAsync(true); updateTimer.Start(); }   // and every hour while it runs, tray included
+            if (this.shotPath == null) { updateTimer.Tick += (_, _) => _ = CheckUpdateAsync(true); updateTimer.Tick += (_, _) => _ = BackgroundCheckAsync(); updateTimer.Start(); StartTrayStats(); }   // and every hour while it runs, tray included
             if (Program.StartNote != null) log.Add(Program.StartNote);
-            if (AppSettings.Current.GamingOn && this.shotPath == null) log.Add($"Gaming mode was still on, woke {GamingPage.WakeAll()} app(s)");   // the app was killed mid-game
             if (this.shotPath == null) ReportAutoClean();   // screenshots don't use up the notice
             await home.EnsureLoadedAsync();
             var cleaner = pages[1].EnsureLoadedAsync();   // junk scan first, then everything else at once (driver check is slow)
@@ -116,6 +118,12 @@ public sealed class MainForm : Form
             if (this.shotPath == null) _ = ShowWhatsNew();
             await cleaner;
             await rest;
+            if (this.shotPath == null)
+            {
+                AppSettings.Current.LastBackgroundCheck = DateTime.Now;   // opening the app is a check too
+                AppSettings.Current.Save();
+                if (this.startInTray) ReportChecks("Checked at startup");
+            }
             if (this.shotPath != null) await Snap(this.shotPath);
         };
     }
@@ -182,6 +190,61 @@ public sealed class MainForm : Form
         ToggleSettings(true);
         settings.RevealUpdates();
         _ = settings.CheckForUpdatesAsync();
+    }
+
+    // ---- Tray hover stats ----
+    readonly System.Windows.Forms.Timer statsTimer = new() { Interval = 2000 };
+    DateTime lastHover = DateTime.MinValue, lastStats = DateTime.MinValue;
+
+    void StartTrayStats()
+    {
+        LiveStats.SampleCpu();
+        statsTimer.Tick += (_, _) =>
+        {
+            LiveStats.SampleCpu();   // cheap; the GPU is only read while you hover
+            if (DateTime.Now - lastHover < TimeSpan.FromSeconds(10)) UpdateTrayText();
+        };
+        statsTimer.Start();
+        tray.MouseMove += (_, _) =>
+        {
+            lastHover = DateTime.Now;
+            if (DateTime.Now - lastStats > TimeSpan.FromSeconds(1.5)) UpdateTrayText();
+        };
+    }
+
+    void UpdateTrayText()
+    {
+        lastStats = DateTime.Now;
+        try { tray.Text = AppSettings.Current.TrayStats ? LiveStats.TrayText(DiskHealthPage.LastTemps) : Program.AppName; }
+        catch { tray.Text = Program.AppName; }
+    }
+
+    // ---- Background checks ----
+
+    IEnumerable<Page> CheckPages() => pages.Where(p => p is UpdatesPage or DriverUpdatesPage or DiskHealthPage);
+
+    /// <summary>Every hour: if a check is due (Settings > Background checks), looks for app updates, driver updates and disk problems.</summary>
+    async Task BackgroundCheckAsync()
+    {
+        var s = AppSettings.Current;
+        TimeSpan? every = s.BackgroundChecks switch { "Daily" => TimeSpan.FromDays(1), "Weekly" => TimeSpan.FromDays(7), _ => null };
+        if (every == null || shotPath != null) return;
+        if (s.LastBackgroundCheck is { } t && DateTime.Now - t < every) return;
+        var targets = CheckPages().Where(p => !p.Busy).ToList();
+        if (targets.Count == 0) return;
+        s.LastBackgroundCheck = DateTime.Now;
+        s.Save();
+        await Task.WhenAll(targets.Select(p => p.Loaded ? p.RefreshAsync() : p.EnsureLoadedAsync()));
+        ReportChecks("Background check");
+    }
+
+    /// <summary>Puts what needs you in the log, and in a tray note when the window is hidden.</summary>
+    void ReportChecks(string what)
+    {
+        var needs = CheckPages().Select(p => p.CheckHealth()).Where(c => c is { Ready: true, Level: > 0 }).Select(c => c!.Detail).ToList();
+        log.Add(needs.Count == 0 ? $"{what}: all good" : $"{what}: {string.Join(", ", needs)}");
+        if (needs.Count > 0 && (!Visible || WindowState == FormWindowState.Minimized))
+            tray.ShowBalloonTip(8000, $"{Program.AppName} found something", string.Join("\n", needs), ToolTipIcon.Info);
     }
 
     // ---- System tray ----
@@ -261,7 +324,6 @@ public sealed class MainForm : Form
 
     protected override void OnFormClosed(FormClosedEventArgs e)
     {
-        if (shotPath == null) GamingPage.WakeAll();   // never leave apps frozen after we're gone
         tray.Visible = false;
         tray.Dispose();
         base.OnFormClosed(e);
@@ -381,10 +443,10 @@ public sealed class MainForm : Form
         }
         else
         {
-            tabs.Select(shotTab);
+            tabs.Select(Environment.GetEnvironmentVariable("PCTUNEUP_SHOT_PAGE") is { } sp ? int.Parse(sp) : shotTab);   // PAGE = past 9 (Battery)
             await Task.Delay(300);
             for (int i = 0; i < 600 && Active.Busy; i++) await Task.Delay(200);   // slow tabs (Big Files) finish first
-            if (Environment.GetEnvironmentVariable("PCTUNEUP_SHOT_ARG") is { } arg) { Active.ShotPrep(arg); await Task.Delay(400); }
+            if (Environment.GetEnvironmentVariable("PCTUNEUP_SHOT_ARG") is { } arg) { Active.ShotPrep(arg); await Task.Delay(400); for (int i = 0; i < 900 && Active.Busy; i++) await Task.Delay(200); }
             if (shotTab == 13) { await CheckUpdateAsync(true); await Task.Delay(400); }   // update popup (run with PCTUNEUP_PRETEND_VERSION)
         }
         await Task.Delay(300);
@@ -394,9 +456,11 @@ public sealed class MainForm : Form
         {
             dlg = shotTab == 11 ? new AutoCleanPicker { StartPosition = FormStartPosition.Manual }
                 : shotTab == 14 ? new ThemePicker(_ => { }) { StartPosition = FormStartPosition.Manual }
+                : shotTab == 15 ? new CreateThemeDialog { StartPosition = FormStartPosition.Manual }
+                : shotTab == 16 ? new IgnoredDialog { StartPosition = FormStartPosition.Manual }
                 : shotTab == 12 ? new WhatsNewDialog("Updated to " + Updater.CurrentText,
                     WhatsNew.Lines(await Updater.NotesAsync(Environment.GetEnvironmentVariable("PCTUNEUP_NOTES_TAG") ?? "v0.1.2") ?? "")) { StartPosition = FormStartPosition.Manual }
-                : new ConfirmDialog("Clean 5.2 GB?", "Deletes junk from 10 spots. Anything in use gets skipped.",
+                : new ConfirmDialog("Install 1 driver?", "Windows installs the drivers. Broken devices get Device Manager's scan for a driver. Your screen may flicker, some need a restart.",
                 "The Recycle Bin gets emptied for good. No undo.") { StartPosition = FormStartPosition.Manual };
             dlg.Location = new Point(Left + (Width - dlg.Width) / 2, Top + (Height - dlg.Height) / 2);
             dlg.Show(this);

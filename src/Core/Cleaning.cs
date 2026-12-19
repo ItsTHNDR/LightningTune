@@ -7,11 +7,12 @@ public sealed class CleanResult
 {
     public long FreedBytes;
     public int FilesInUse;
+    public int Cleared;   // items, for Privacy
     public string? SkippedReason;
 }
 
 /// <summary>Cleaner tabs. Disk = everything that isn't a browser, GPU driver or Windows thing.</summary>
-public enum JunkCategory { Disk, Browser, Driver, Windows }
+public enum JunkCategory { Disk, Browser, Driver, Windows, Privacy }
 
 /// <summary>One kind of junk the app knows how to measure and clean.</summary>
 public abstract class JunkItem
@@ -29,6 +30,9 @@ public abstract class JunkItem
     /// <summary>Which Cleaner tab it shows in.</summary>
     public JunkCategory Category { get; init; } = JunkCategory.Disk;
 
+    /// <summary>Privacy items count entries instead of bytes (Measure sets LastCount).</summary>
+    public virtual bool ShowsCount => false;
+    public int LastCount { get; set; }
     public long LastSize { get; set; }
     public string? LastBlocker { get; set; }
     public bool Selected { get; set; }

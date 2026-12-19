@@ -425,10 +425,31 @@ public sealed class SegmentTabs : PaintedControl
     }
 }
 
+/// <summary>TextBox whose placeholder stays while it has focus (WinForms' own hides it on focus).</summary>
+public sealed class HintTextBox : TextBox
+{
+    public string Hint { get; set { field = value; Invalidate(); } } = "";
+
+    protected override void WndProc(ref Message m)
+    {
+        base.WndProc(ref m);
+        // Only on paint messages: TextLength itself sends a message here, checking it on every message recurses forever
+        bool paint = m.Msg == 0x000F, print = m.Msg is 0x0317 or 0x0318 && m.WParam != IntPtr.Zero;   // WM_PAINT, WM_PRINT(CLIENT) for screenshots
+        if (!(paint || print) || Hint.Length == 0 || TextLength > 0) return;
+        if (paint) { using var g = CreateGraphics(); DrawHint(g); }
+        else { using var g = Graphics.FromHdc(m.WParam); DrawHint(g); }
+    }
+
+    void DrawHint(Graphics g) => TextRenderer.DrawText(g, Hint, Font, ClientRectangle, Theme.TextSecondary, BackColor,
+        TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPadding | TextFormatFlags.EndEllipsis);
+
+    protected override void OnTextChanged(EventArgs e) { base.OnTextChanged(e); if (TextLength == 0) Invalidate(); }
+}
+
 /// <summary>Rounded search field with a magnifier and a clear button.</summary>
 public sealed class SearchBox : PaintedControl
 {
-    public TextBox Box { get; } = new() { BorderStyle = BorderStyle.None, BackColor = Theme.Card, ForeColor = Theme.TextPrimary, Font = Theme.Body };
+    public HintTextBox Box { get; } = new() { BorderStyle = BorderStyle.None, BackColor = Theme.Card, ForeColor = Theme.TextPrimary, Font = Theme.Body };
     public event Action<string>? Changed;
     bool hoverClear;
 
@@ -440,7 +461,7 @@ public sealed class SearchBox : PaintedControl
         Box.KeyDown += (_, e) => { if (e.KeyCode == Keys.Escape && Box.TextLength > 0) { Box.Clear(); e.SuppressKeyPress = true; } };
     }
 
-    public string Placeholder { get => Box.PlaceholderText; set => Box.PlaceholderText = value; }
+    public string Placeholder { get => Box.Hint; set => Box.Hint = value; }
 
     Rectangle ClearRect => new(Width - this.S(40), (Height - this.S(30)) / 2, this.S(30), this.S(30));
 

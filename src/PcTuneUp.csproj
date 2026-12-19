@@ -9,12 +9,13 @@
     <ApplicationHighDpiMode>PerMonitorV2</ApplicationHighDpiMode>
     <AssemblyName>LightningTune</AssemblyName>
     <RootNamespace>PcTuneUp</RootNamespace>
-    <Version>0.1.55</Version>
+    <Version>0.1.6</Version>
     <Product>LightningTune</Product>
     <Description>LightningTune</Description>
     <!-- No designer: controls are built in code, so designer serialization hints don't apply -->
     <NoWarn>$(NoWarn);WFO1000</NoWarn>
     <ApplicationIcon>app.ico</ApplicationIcon>
+    <DefineConstants Condition="Exists('$(MSBuildProjectDirectory)\Tests\SelfTest.cs')">$(DefineConstants);SELFTEST</DefineConstants>
   </PropertyGroup>
 
   <ItemGroup>

@@ -36,6 +36,19 @@ public static class Updater
 
     static Version Norm(Version v) => new(v.Major, v.Minor, Math.Max(0, v.Build));
 
+    /// <summary>
+    /// Version order the way releases are numbered here: the last part reads like decimals, so 0.1.5 &lt; 0.1.51 &lt; 0.1.55 &lt; 0.1.6.
+    /// System.Version would call 0.1.55 newer than 0.1.6.
+    /// </summary>
+    public static int Compare(Version a, Version b)
+    {
+        if (a.Major != b.Major) return a.Major.CompareTo(b.Major);
+        if (a.Minor != b.Minor) return a.Minor.CompareTo(b.Minor);
+        static decimal Part(int p) => decimal.Parse("0." + Math.Max(0, p), System.Globalization.CultureInfo.InvariantCulture);
+        return Part(a.Build).CompareTo(Part(b.Build));
+    }
+
+
     public static Version? ParseTag(string tag) =>
         Version.TryParse(tag.TrimStart('v', 'V').Split('-', '+')[0], out var v) ? Norm(v) : null;
 
@@ -75,7 +88,7 @@ public static class Updater
     {
         var json = await http.GetStringAsync($"https://api.github.com/repos/{Repo}/releases/latest");
         var rel = Parse(json) ?? throw new InvalidOperationException("The latest release has no LightningTune.exe");
-        return rel.Version > Current ? rel : null;
+        return Compare(rel.Version, Current) > 0 ? rel : null;
     }
 
     static string UpdateFolder => Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "PcTuneUp", "update");

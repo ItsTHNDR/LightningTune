@@ -18,6 +18,7 @@ public static class Catalog
         list.AddRange(Known().Where(Exists));
         list.AddRange(AfterEffects());
         list.AddRange(CustomFolders(s));
+        list.AddRange(PrivacyItems.All());
         list.Add(new OldFilesItem
         {
             Name = "Program log files", Note = "Old logs apps leave behind, keeps the last 3 days",

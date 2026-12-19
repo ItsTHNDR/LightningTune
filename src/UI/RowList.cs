@@ -21,6 +21,8 @@ public sealed class Row
     public bool Expanded { get; set; }
     /// <summary>File or folder the row is about: shows a folder button that opens it in Explorer.</summary>
     public string? OpenPath { get; set; }
+    /// <summary>Shows an "Ignore" button right after the checkbox (App and Driver Updates).</summary>
+    public bool CanIgnore { get; set; }
 }
 
 public enum RowMode { Check, Switch, Plain }   // Plain = info rows, nothing to toggle
@@ -33,6 +35,8 @@ public sealed class RowList : PaintedControl
     public bool ShowBars { get; set; }
     public string EmptyText { get; set; } = "";
     public event Action<Row>? Toggled;
+    /// <summary>The row's Ignore button was clicked.</summary>
+    public event Action<Row>? IgnoreClicked;
     public bool Clickable { get; set; }       // Plain rows that open something (Home tab)
     public event Action<Row>? Clicked;
     /// <summary>Busy: nothing can be ticked or clicked, but the list still scrolls.</summary>
@@ -80,7 +84,7 @@ public sealed class RowList : PaintedControl
     protected override void OnMouseMove(MouseEventArgs e)
     {
         int i = IndexAt(e.Location);
-        bool onFolder = OnFolder(i, e.Location);
+        bool onFolder = OnFolder(i, e.Location) || OnIgnore(i, e.Location);
         if (i != hover || onFolder != hoverFolder)
         {
             hover = i;
@@ -93,6 +97,18 @@ public sealed class RowList : PaintedControl
     bool hoverFolder;
 
     /// <summary>Is the point on row i's folder button? Same spot OnPaint draws it.</summary>
+    int IgnoreW => TextRenderer.MeasureText("Ignore", Theme.Small).Width + this.S(18);
+    bool AnyIgnore => Rows.Any(r => r.CanIgnore);
+    Rectangle IgnoreRect(int top) => new(this.S(50), top + (RowH - this.S(24)) / 2, IgnoreW, this.S(24));
+
+    /// <summary>Is the point on row i's Ignore button?</summary>
+    bool OnIgnore(int i, Point p)
+    {
+        var shown = Shown();
+        if (i < 0 || i >= shown.Count || !shown[i].Row.CanIgnore || shown[i].Row.Pending) return false;
+        return IgnoreRect(Pad + i * RowH - scroll).Contains(p);
+    }
+
     bool OnFolder(int i, Point p)
     {
         var shown = Shown();
@@ -109,6 +125,7 @@ public sealed class RowList : PaintedControl
     {
         int i = IndexAt(e.Location);
         if (OnFolder(i, e.Location)) { Util.ShowInExplorer(Shown()[i].Row.OpenPath!); return; }   // works while busy too, it only opens Explorer
+        if (OnIgnore(i, e.Location) && Enabled && !Frozen) { IgnoreClicked?.Invoke(Shown()[i].Row); return; }
         if (i < 0 || !Enabled || Frozen) return;
         var (row, child) = Shown()[i];
         if (Mode == RowMode.Plain) { if (Clickable) Clicked?.Invoke(row); return; }
@@ -160,6 +177,7 @@ public sealed class RowList : PaintedControl
         int rightW = Math.Clamp(shown.Max(r => TextRenderer.MeasureText(r.Row.Right, Theme.Name).Width) + this.S(6), this.S(70), this.S(300));
         int switchW = this.S(44), switchH = this.S(24);
         int baseX = Mode == RowMode.Check ? this.S(56) : this.S(22);
+        if (Mode == RowMode.Check && AnyIgnore) baseX += IgnoreW + this.S(8);   // room for the Ignore button
         int rightEdge = Mode == RowMode.Switch ? right - switchW - this.S(16) : right;   // where right text ends
         int barW = ShowBars ? Math.Min(this.S(170), Width / 4) : 0;
         bool folders = shown.Any(r => r.Row.OpenPath != null);
@@ -183,6 +201,13 @@ public sealed class RowList : PaintedControl
             if (Mode == RowMode.Plain) { }
             else if (Mode == RowMode.Check) DrawCheck(g, row, new RectangleF(this.S(20) + indent, top + (RowH - this.S(20)) / 2f, this.S(20), this.S(20)));
             else DrawSwitch(g, row, new RectangleF(right - switchW, top + (RowH - switchH) / 2f, switchW, switchH));
+            if (row.CanIgnore && !row.Pending)
+            {
+                var ir = IgnoreRect(top);
+                bool hot = i == hover && hoverFolder && ir.Contains(PointToClient(Cursor.Position));
+                Theme.FillRound(g, hot ? Theme.Track : Theme.PillActive, ir, this.S(7));
+                Theme.Text(g, "Ignore", Theme.Small, hot ? Theme.TextPrimary : Theme.TextSecondary, ir, TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter);
+            }
 
             if (row.Children != null)   // folder group: arrow before the name
             {

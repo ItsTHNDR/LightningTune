@@ -119,17 +119,18 @@ public static class RecycleBin
     const uint FO_DELETE = 3;
     const ushort FOF_SILENT = 0x4, FOF_NOCONFIRMATION = 0x10, FOF_ALLOWUNDO = 0x40, FOF_WANTNUKEWARNING = 0x4000;
 
-    /// <summary>Sends a file to the Recycle Bin. If it's too big for the bin, Windows asks before deleting it for good.</summary>
+    /// <summary>Sends a file or folder to the Recycle Bin. If it's too big for the bin, Windows asks before deleting it for good.</summary>
     public static bool Send(string path, IntPtr owner = default)
     {
-        if (!File.Exists(path)) return false;
+        bool folder = Directory.Exists(path);
+        if (!folder && !File.Exists(path)) return false;
         var op = new SHFILEOPSTRUCT
         {
             hwnd = owner, wFunc = FO_DELETE, pFrom = path + "\0\0",
             fFlags = FOF_ALLOWUNDO | FOF_NOCONFIRMATION | FOF_SILENT | FOF_WANTNUKEWARNING,
         };
         int r = SHFileOperation(ref op);
-        return r == 0 && !op.fAnyOperationsAborted && !File.Exists(path);
+        return r == 0 && !op.fAnyOperationsAborted && !(folder ? Directory.Exists(path) : File.Exists(path));
     }
 }
 
@@ -248,199 +249,6 @@ public static class InstalledApps
     }
 }
 
-// ---------------- Gaming mode ----------------
-
-public sealed record RunningApp(string Path, string Name, long Ram, int Count);
-
-/// <summary>Closes the apps you pick while you play, and opens them again after.</summary>
-/// <summary>An app Gaming Mode put to sleep. StartTicks makes sure a reused process id is never woken by mistake.</summary>
-public sealed record SleptApp(int Pid, string Path, long StartTicks);
-
-public static class GamingMode
-{
-    [DllImport("kernel32.dll", SetLastError = true)] static extern IntPtr OpenProcess(uint access, bool inherit, int pid);
-    [DllImport("kernel32.dll", SetLastError = true, CharSet = CharSet.Unicode)]
-    static extern bool QueryFullProcessImageName(IntPtr h, int flags, StringBuilder name, ref int size);
-    [DllImport("kernel32.dll")] static extern bool CloseHandle(IntPtr h);
-    [DllImport("user32.dll")] static extern bool IsWindowVisible(IntPtr hwnd);
-
-    static string? ImagePath(int pid)
-    {
-        var h = OpenProcess(0x1000 /* QUERY_LIMITED_INFORMATION */, false, pid);
-        if (h == IntPtr.Zero) return null;
-        try
-        {
-            var sb = new StringBuilder(1024);
-            int n = sb.Capacity;
-            return QueryFullProcessImageName(h, 0, sb, ref n) ? sb.ToString(0, n) : null;
-        }
-        finally { CloseHandle(h); }
-    }
-
-    static readonly string WinDir = Environment.GetFolderPath(Environment.SpecialFolder.Windows);
-
-    /// <summary>Self-test only: lets a second copy of this exe count as a normal app.</summary>
-    internal static string? SelfOverride;
-
-    /// <summary>Normal apps only: not part of Windows, not Store apps (they can't be reopened from a path), not this app.</summary>
-    public static bool Listable(string path, string? self = null) =>
-        path.EndsWith(".exe", StringComparison.OrdinalIgnoreCase)
-        && !path.StartsWith(WinDir + "\\", StringComparison.OrdinalIgnoreCase)
-        && !path.Contains(@"\WindowsApps\", StringComparison.OrdinalIgnoreCase)
-        && !string.Equals(path, self ?? SelfOverride ?? Environment.ProcessPath, StringComparison.OrdinalIgnoreCase);
-
-    /// <summary>Processes of yours (this sign-in) that pass Listable. Caller disposes them.</summary>
-    static IEnumerable<(Process P, string Path)> Mine()
-    {
-        int session = Process.GetCurrentProcess().SessionId;
-        foreach (var p in Process.GetProcesses())
-        {
-            string? path = null;
-            try { if (p.SessionId == session && p.Id != Environment.ProcessId) path = ImagePath(p.Id); } catch { }
-            if (path == null || !Listable(path)) { p.Dispose(); continue; }
-            yield return (p, path);
-        }
-    }
-
-    public static List<RunningApp> Running()
-    {
-        var groups = new Dictionary<string, (long Ram, int Count)>(StringComparer.OrdinalIgnoreCase);
-        foreach (var (p, path) in Mine())
-            using (p)
-            {
-                long ram = 0;
-                try { ram = p.WorkingSet64; } catch { }
-                groups[path] = groups.TryGetValue(path, out var g) ? (g.Ram + ram, g.Count + 1) : (ram, 1);
-            }
-        return groups.Select(kv => new RunningApp(kv.Key, NameOf(kv.Key), kv.Value.Ram, kv.Value.Count)).ToList();
-    }
-
-    public static string NameOf(string path)
-    {
-        try
-        {
-            var v = FileVersionInfo.GetVersionInfo(path);
-            var n = !string.IsNullOrWhiteSpace(v.FileDescription) ? v.FileDescription : v.ProductName;
-            if (!string.IsNullOrWhiteSpace(n)) return n.Trim();
-        }
-        catch { }
-        return Path.GetFileNameWithoutExtension(path);
-    }
-
-    /// <summary>
-    /// Closes every copy of the picked apps. Windows get a normal close first so apps can ask to save;
-    /// copies with no visible window (tray, background) are ended. A window still up after that is left alone.
-    /// </summary>
-    public static (List<string> Closed, List<string> StillOpen) Close(IReadOnlyCollection<string> paths, int waitMs = 4000, int? onlyPid = null)
-    {
-        var set = new HashSet<string>(paths, StringComparer.OrdinalIgnoreCase);
-        var hit = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-        foreach (var (p, path) in Mine())
-            using (p)
-            {
-                if (!set.Contains(path) || (onlyPid != null && p.Id != onlyPid)) continue;
-                hit.Add(path);
-                try { if (p.MainWindowHandle != IntPtr.Zero) p.CloseMainWindow(); } catch { }
-            }
-        if (hit.Count == 0) return ([], []);
-        Thread.Sleep(waitMs);
-        var still = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-        foreach (var (p, path) in Mine())
-            using (p)
-            {
-                if (!set.Contains(path) || (onlyPid != null && p.Id != onlyPid)) continue;
-                bool window = false;
-                try { window = p.MainWindowHandle != IntPtr.Zero && IsWindowVisible(p.MainWindowHandle); } catch { }
-                if (window) { still.Add(path); continue; }
-                try { p.Kill(); p.WaitForExit(3000); } catch { }
-            }
-        return (hit.Where(h => !still.Contains(h)).ToList(), still.Select(NameOf).ToList());
-    }
-
-    [DllImport("ntdll.dll")] static extern int NtSuspendProcess(IntPtr h);
-    [DllImport("ntdll.dll")] static extern int NtResumeProcess(IntPtr h);
-    [DllImport("psapi.dll")] static extern bool EmptyWorkingSet(IntPtr h);
-    const uint SuspendResume = 0x0800, SetQuota = 0x0100, QueryLimited = 0x1000;
-
-    /// <summary>
-    /// Puts every copy of the picked apps to sleep: frozen (no CPU, no network) and their memory pushed out to the
-    /// page file so the game gets it. Nothing is closed, Wake brings them back right where they were.
-    /// Apps running as admin can't be touched without admin, they come back in Failed.
-    /// </summary>
-    public static (List<SleptApp> Slept, List<string> Failed) Sleep(IReadOnlyCollection<string> paths, int? onlyPid = null)
-    {
-        var set = new HashSet<string>(paths, StringComparer.OrdinalIgnoreCase);
-        var slept = new List<SleptApp>();
-        var failed = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-        foreach (var (p, path) in Mine())
-            using (p)
-            {
-                if (!set.Contains(path) || (onlyPid != null && p.Id != onlyPid)) continue;
-                var h = OpenProcess(SuspendResume | SetQuota | QueryLimited, false, p.Id);
-                if (h == IntPtr.Zero) { failed.Add(NameOf(path)); continue; }
-                try
-                {
-                    long start = 0;
-                    try { start = p.StartTime.Ticks; } catch { }
-                    if (NtSuspendProcess(h) == 0) { slept.Add(new SleptApp(p.Id, path, start)); EmptyWorkingSet(h); }
-                    else failed.Add(NameOf(path));
-                }
-                finally { CloseHandle(h); }
-            }
-        return (slept, failed.ToList());
-    }
-
-    /// <summary>Wakes apps Sleep froze. Skips ones that are gone (checks the start time so a reused id is never touched). Returns how many apps woke.</summary>
-    public static int Wake(IEnumerable<SleptApp> list)
-    {
-        var woke = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-        foreach (var s in list)
-        {
-            try
-            {
-                using var p = Process.GetProcessById(s.Pid);
-                if (s.StartTicks != 0 && p.StartTime.Ticks != s.StartTicks) continue;
-                if (!string.Equals(ImagePath(s.Pid), s.Path, StringComparison.OrdinalIgnoreCase)) continue;
-                var h = OpenProcess(SuspendResume, false, s.Pid);
-                if (h == IntPtr.Zero) continue;
-                try { if (NtResumeProcess(h) == 0) woke.Add(s.Path); }
-                finally { CloseHandle(h); }
-            }
-            catch { }
-        }
-        return woke.Count;
-    }
-
-    /// <summary>True if every thread of the process is frozen (self-test).</summary>
-    public static bool IsAsleep(int pid)
-    {
-        try
-        {
-            using var p = Process.GetProcessById(pid);
-            var t = p.Threads.Cast<ProcessThread>().ToList();
-            return t.Count > 0 && t.All(x => x.ThreadState == System.Diagnostics.ThreadState.Wait && x.WaitReason == ThreadWaitReason.Suspended);
-        }
-        catch { return false; }
-    }
-
-    /// <summary>Opens the apps again (skips ones already running or gone). Returns how many were started.</summary>
-    public static int Relaunch(IEnumerable<string> paths)
-    {
-        var running = new HashSet<string>(Running().Select(r => r.Path), StringComparer.OrdinalIgnoreCase);
-        int n = 0;
-        foreach (var path in paths.Distinct(StringComparer.OrdinalIgnoreCase))
-        {
-            if (running.Contains(path) || !File.Exists(path)) continue;
-            try
-            {
-                Process.Start(new ProcessStartInfo(path) { UseShellExecute = true, WorkingDirectory = Path.GetDirectoryName(path)! })?.Dispose();
-                n++;
-            }
-            catch { }
-        }
-        return n;
-    }
-}
 
 // ---------------- Health score ----------------
 
@@ -466,7 +274,7 @@ public static class WhatsNew
 {
     /// <summary>Show after an update, or when a newer version runs than the one seen last time.</summary>
     public static bool ShouldShow(string? lastSeen, Version current, bool justUpdated) =>
-        justUpdated || (lastSeen != null && Version.TryParse(lastSeen, out var v) && v < current);
+        justUpdated || (lastSeen != null && Version.TryParse(lastSeen, out var v) && Updater.Compare(v, current) < 0);
 
     /// <summary>Release notes markdown to plain lines; bullets flagged. Drops the "Download ... and run it" line.</summary>
     public static List<(bool Bullet, string Text)> Lines(string body)

@@ -114,7 +114,11 @@ public static class Themes
     /// <summary>8 dark, then 4 light (the theme window shows them in two groups).</summary>
     public static readonly Palette[] All = [Dark, Midnight, Forest, Sunset, Ocean, Violet, Rose, Neon, Light, Mint, Lavender, Sand];
 
-    public static Palette ByName(string? name) => All.FirstOrDefault(p => p.Name.Equals(name, StringComparison.OrdinalIgnoreCase)) ?? Dark;
+    /// <summary>The themes you made, built from their two colors.</summary>
+    public static List<Palette> Custom => AppSettings.Current.CustomThemes.Select(c => ThemeMaker.Build(c.Name, c.Main, c.Secondary)).ToList();
+
+    public static Palette ByName(string? name) => All.FirstOrDefault(p => p.Name.Equals(name, StringComparison.OrdinalIgnoreCase))
+        ?? Custom.FirstOrDefault(p => p.Name.Equals(name, StringComparison.OrdinalIgnoreCase)) ?? Dark;
 }
 
 /// <summary>Theme tokens (swappable at runtime) and fonts.</summary>
@@ -202,6 +206,7 @@ public static class Theme
     public const string GlyphShield = "";
     public const string GlyphSort = "";
     public const string GlyphClose = "";
+    public const string GlyphBack = "\uE72B";
 
     static string Pick(params string[] names)
     {
@@ -260,4 +265,85 @@ public static class Theme
     }
 
     public static void Scrollbars(Control c) { if (c.IsHandleCreated) SetWindowTheme(c.Handle, Current.Dark ? "DarkMode_Explorer" : "Explorer", null); }
+}
+
+/// <summary>A theme you made: Main = background, Secondary = buttons, ticks and highlights.</summary>
+public sealed record CustomTheme(string Name, string Main, string Secondary);
+
+/// <summary>
+/// Turns two colors into a full palette. The main color's hue and tint carry into every surface, each at its own
+/// shade (darker window, lighter cards, lighter still on hover), the way the presets are built. A light main color
+/// makes a light theme.
+/// </summary>
+public static class ThemeMaker
+{
+    public static Palette Build(string name, string main, string secondary)
+    {
+        var (h, s, l) = Hsl(Theme.Hex(main));
+        var (ah, asat, al) = Hsl(Theme.Hex(secondary));
+        bool dark = l < 0.55;
+        double ss = Math.Min(s, dark ? 0.28 : 0.32);   // surfaces stay calm even from a loud color
+        string Sf(double light, double satScale = 1) => Hex(h, ss * satScale, light);
+        string Ac(double light) => Hex(ah, asat, light);
+        // Button shade: as close to your color as it can be while white text on it stays readable
+        double BtnL(double lo, double hi) { double x = Math.Clamp(al, lo, hi); while (x > 0.15 && WhiteContrast(Ac(x)) < 4.5) x -= 0.02; return x; }
+        string Mix(string a, string b, double t) { var x = Theme.Hex(a); var y = Theme.Hex(b); return ToHex(Color.FromArgb(
+            (int)(x.R + (y.R - x.R) * t), (int)(x.G + (y.G - x.G) * t), (int)(x.B + (y.B - x.B) * t))); }
+
+        if (dark)
+        {
+            double b = Math.Clamp(l, 0.03, 0.12);   // window shade: near the color you picked, kept dark
+            string win = Sf(b);
+            double bl = BtnL(0.36, 0.48);
+            string btn = Ac(bl);   // white text stays readable on it
+            return new Palette(name, true,
+                win, Sf(b + 0.038), Sf(b + 0.071), Sf(b + 0.094), Sf(b + 0.108), Sf(b + 0.016), Sf(b + 0.057),
+                Sf(b + 0.085), Sf(b + 0.128), Sf(b + 0.061), Sf(b + 0.141), Sf(b + 0.29), Sf(b + 0.18),
+                Sf(b + 0.234), Sf(b + 0.318), Sf(b + 0.17), Sf(0.66, 0.9),
+                Sf(0.94, 0.9), Sf(0.66, 0.8), Sf(0.47, 0.7),
+                Ac(Math.Max(al, 0.6)), btn, Ac(bl + 0.06), Ac(bl - 0.06),
+                Mix(btn, win, 0.55), Mix(btn, win, 0.7),
+                "#22B573", "#FBB315", "#F0545B");
+        }
+        double lbl = BtnL(0.32, 0.45);
+        string lbtn = Ac(lbl);
+        string lwin = Sf(Math.Clamp(l, 0.93, 0.97));
+        return new Palette(name, false,
+            lwin, "#FFFFFF", Sf(0.965), Sf(0.9), Sf(0.88), Sf(0.98), Sf(0.93),
+            Sf(0.9), Sf(0.85), Sf(0.81), Sf(0.84), Sf(0.74), Sf(0.78),
+            Sf(0.74), Sf(0.53), Sf(0.8), Sf(0.96),
+            Sf(0.1, 0.8), Sf(0.36, 0.7), Sf(0.56, 0.6),
+            Ac(Math.Clamp(al, 0.38, 0.5)), lbtn, Ac(lbl - 0.05), Ac(lbl - 0.1),
+            Mix(lbtn, "#FFFFFF", 0.6), Mix(lbtn, "#FFFFFF", 0.65),
+            "#0E7A0D", "#C77700", "#C42B1C");
+    }
+
+    public static (double H, double S, double L) Hsl(Color c)
+    {
+        double r = c.R / 255.0, g = c.G / 255.0, b = c.B / 255.0;
+        double max = Math.Max(r, Math.Max(g, b)), min = Math.Min(r, Math.Min(g, b)), l = (max + min) / 2, d = max - min;
+        if (d < 1e-9) return (0, 0, l);
+        double s = l > 0.5 ? d / (2 - max - min) : d / (max + min);
+        double h = max == r ? (g - b) / d + (g < b ? 6 : 0) : max == g ? (b - r) / d + 2 : (r - g) / d + 4;
+        return (h * 60, s, l);
+    }
+
+    static string Hex(double h, double s, double l)
+    {
+        l = Math.Clamp(l, 0, 1); s = Math.Clamp(s, 0, 1);
+        double q = l < 0.5 ? l * (1 + s) : l + s - l * s, p = 2 * l - q;
+        double T(double t) { t = (t % 1 + 1) % 1; return t < 1.0 / 6 ? p + (q - p) * 6 * t : t < 0.5 ? q : t < 2.0 / 3 ? p + (q - p) * (2.0 / 3 - t) * 6 : p; }
+        double hh = h / 360;
+        return ToHex(Color.FromArgb((int)Math.Round(T(hh + 1.0 / 3) * 255), (int)Math.Round(T(hh) * 255), (int)Math.Round(T(hh - 1.0 / 3) * 255)));
+    }
+
+    static double WhiteContrast(string hex)
+    {
+        var c = Theme.Hex(hex);
+        double L(int v) { double s = v / 255.0; return s <= 0.03928 ? s / 12.92 : Math.Pow((s + 0.055) / 1.055, 2.4); }
+        double lum = 0.2126 * L(c.R) + 0.7152 * L(c.G) + 0.0722 * L(c.B);
+        return 1.05 / (lum + 0.05);
+    }
+
+    public static string ToHex(Color c) => $"#{c.R:X2}{c.G:X2}{c.B:X2}";
 }

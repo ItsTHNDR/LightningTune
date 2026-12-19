@@ -117,8 +117,6 @@ static class Program
                 var (file, cmdArgs) = InstalledApps.SplitCommand(a.UninstallCommand);
                 sb.AppendLine($"{a.Name} | {UninstallerPage.Describe(a)} | {Report.Fmt(a.Size)} | {file} :: {cmdArgs}");
             }
-            sb.AppendLine("== Running apps (gaming mode list) ==");
-            foreach (var r in GamingMode.Running().OrderByDescending(r => r.Ram)) sb.AppendLine($"{r.Name} | {r.Count}x | {Report.Fmt(r.Ram)} | {r.Path}");
             File.WriteAllText(listPath, sb.ToString());
             return 0;
         }
@@ -129,8 +127,6 @@ static class Program
         // LightningTune.exe --only-copy-test : 0 = it was the only copy, 1 = another copy runs and was told to show (self-test)
         if (args.Length >= 1 && args[0] == "--only-copy-test") { bool only = OnlyCopy(false); LetGo(); return only ? 0 : 1; }
 
-        // LightningTune.exe --idle 30 : does nothing for N seconds (self-test target for gaming mode)
-        if (args.Length >= 2 && args[0] == "--idle" && int.TryParse(args[1], out var idleSec)) { Thread.Sleep(idleSec * 1000); return 0; }
 
         // LightningTune.exe --bigfiles D: out.txt : read-only, lists the biggest files on a drive and how long it took
         if (args.Length >= 3 && args[0] == "--bigfiles")
@@ -145,12 +141,14 @@ static class Program
         }
 
         // LightningTune.exe --selftest out.txt : checks the safety rules on a throwaway sandbox
+#if SELFTEST   // the tests only live on the dev PC (src/Tests is kept out of git)
         if (Arg("--selftest") is { } testPath)
         {
             var (ok, text) = SelfTest.Run();
             File.WriteAllText(testPath, text);
             return ok ? 0 : 1;
         }
+#endif
 
         // Scheduled task entry point: cleans the ticked junk quietly, logs to %APPDATA%\PcTuneUp\autoclean.log
         if (args.Length >= 1 && args[0] == "--autoclean") return AutoClean.Run();

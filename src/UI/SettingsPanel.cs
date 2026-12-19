@@ -49,15 +49,36 @@ public sealed class SettingsPanel : PaintedControl
             new SwitchItem("Close to tray", "Closing keeps it running next to the clock, Exit from the tray icon", () => S.CloseToTray, v => { S.CloseToTray = v; S.Save(); return true; }),
             new SwitchItem("Minimize to tray", "Minimizing hides it next to the clock",
                 () => S.MinimizeToTray, v => { S.MinimizeToTray = v; S.Save(); return true; }),
+            new SwitchItem("Live stats on tray icon", "Hover the tray icon for CPU, RAM and GPU",
+                () => S.TrayStats, v => { S.TrayStats = v; S.Save(); return true; }),
             new SwitchItem("Auto sort", "Keeps every list in its chosen sort order",
                 () => S.AutoSort, v => { S.AutoSort = v; S.Save(); if (v) onAutoSortChanged(); return true; }),
 
             new HeaderItem("APPEARANCE"),
             new ActionItem("Theme", () => Theme.Current.Name is "Dark" or "Light" ? Theme.Current.Name : $"{Theme.Current.Name}, {(Theme.Current.Dark ? "dark" : "light")}", () => "Change Theme", OpenThemes),
 
+            new HeaderItem("BACKGROUND CHECKS"),
+            new ChoiceItem("Check for problems", ["Off", "Daily", "Weekly"], () => S.BackgroundChecks, v => { S.BackgroundChecks = v; S.Save(); return true; }),
+            new InfoItem(() => S.BackgroundChecks == "Off" ? "Off. It only checks when you open it"
+                : "Looks for app updates, driver updates and disk problems while it sits in the tray, and pops a note when something needs you"
+                  + (S.LastBackgroundCheck is { } bc ? $". Last check {bc:MMM d}, {Util.Clock(bc)}" : "")),
+
+            new HeaderItem("SAFETY"),
+            new SwitchItem("Restore point first", "Before drivers, disk fixes, removing apps, services or a network reset",
+                () => S.RestorePointFirst, v => { S.RestorePointFirst = v; S.Save(); return true; }),
+            new SwitchItem("Back up drivers first", "Saves the old driver before installing a new one",
+                () => S.DriverBackupFirst, v => { S.DriverBackupFirst = v; S.Save(); return true; }),
+            new ActionItem("Restore point", () => restoreText ?? (S.LastRestorePoint is { } rt ? $"Last one {rt:MMM d}, {Util.Clock(rt)}" : Util.IsAdmin ? "Make one now" : "Needs admin"),
+                () => "Make one", MakeRestorePoint, () => Util.IsAdmin && !makingRestore),
+            new ActionItem("System Restore", () => "Go back to an older restore point", () => "Open", RestorePoint.OpenSystemRestore),
+            new ActionItem("Driver backups", () => "Saved drivers in Documents", () => "Open",
+                () => { Directory.CreateDirectory(DriverBackup.Root); Util.ShowInExplorer(DriverBackup.Root); }),
+
             new HeaderItem("UPDATES"),
             new ActionItem("Check for updates", UpdateText, UpdateButton, UpdateClicked, () => upd is not (Upd.Checking or Upd.Downloading or Upd.Installing)),
             new ActionItem("What's new", () => $"What changed in {Updater.CurrentText}", () => "Show", () => { if (FindForm() is { } f) _ = WhatsNewDialog.ShowFor(f, false); }),
+            new ActionItem("Ignored", () => AppSettings.Current.Ignored.Count is var n && n == 0 ? "Updates you hide show up here" : $"{n} update{(n == 1 ? "" : "s")} hidden", () => "Show",
+                () => { using var d = new IgnoredDialog(); d.ShowDialog(FindForm()); Invalidate(); }),
 
             new HeaderItem("CLEANER"),
             new ActionItem("Your folders", () => "Extra junk folders to clean, like a render cache", () => "Add", () => AddFolder(onFoldersChanged)),
@@ -84,6 +105,20 @@ public sealed class SettingsPanel : PaintedControl
     }
 
     bool Fail(string message) { error = message; return false; }
+
+    string? restoreText;
+    bool makingRestore;
+
+    async void MakeRestorePoint()
+    {
+        makingRestore = true;
+        restoreText = "Making a restore point... (can take a minute)";
+        Invalidate();
+        var (_, line) = await Task.Run(() => RestorePoint.Make("made by hand"));
+        restoreText = line;
+        makingRestore = false;
+        Invalidate();
+    }
 
     // ---- Check for updates ----
     enum Upd { Idle, Checking, Latest, Downloading, Ready, Installing, Failed }
