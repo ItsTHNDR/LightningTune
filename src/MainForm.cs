@@ -172,14 +172,14 @@ public sealed class MainForm : Form
         newRelease = rel;
         gearBtn.Dot = true;
         gearBtn.Invalidate();
-        if (fresh) log.Add($"Update available: {rel.Tag}, click the popup above the gear to update");
+        if (fresh) log.Add($"Update available: {Updater.Show(rel.Version)}, click the popup above the gear to update");
         if (dismissedTag == rel.Tag) return;
-        toast.Version = rel.Tag;
+        toast.Version = Updater.Show(rel.Version);
         toast.Visible = true;
         PerformLayout();
         toast.BringToFront();
         toast.Invalidate();
-        if (!Visible && fresh) tray.ShowBalloonTip(6000, "Update Available!", $"{rel.Tag} is out. Open {Program.AppName} to update.", ToolTipIcon.Info);
+        if (!Visible && fresh) tray.ShowBalloonTip(6000, "Update Available!", $"{Updater.Show(rel.Version)} is out. Open {Program.AppName} to update.", ToolTipIcon.Info);
     }
 
     /// <summary>Popup clicked: open Settings at Check for updates, which downloads it and turns into Update now.</summary>

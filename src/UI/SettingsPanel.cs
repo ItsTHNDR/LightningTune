@@ -131,8 +131,8 @@ public sealed class SettingsPanel : PaintedControl
     {
         Upd.Checking => "Checking for updates...",
         Upd.Latest => "You have the latest update",
-        Upd.Downloading => $"Update available: {release!.Tag}, downloading {downloadPct}%",
-        Upd.Ready => $"Update available: {release!.Tag}",
+        Upd.Downloading => $"Update available: {Updater.Show(release!.Version)}, downloading {downloadPct}%",
+        Upd.Ready => $"Update available: {Updater.Show(release!.Version)}",
         Upd.Installing => "Updating, the app will restart...",
         Upd.Failed => "Couldn't check for updates",
         _ => $"You're on {Updater.CurrentText}",

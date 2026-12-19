@@ -32,7 +32,15 @@ public static class Updater
         Environment.GetEnvironmentVariable("PCTUNEUP_PRETEND_VERSION") is { } fake && Version.TryParse(fake, out var v) ? Norm(v)
         : Norm(Assembly.GetExecutingAssembly().GetName().Version ?? new Version(0, 0, 0));
 
-    public static string CurrentText => "v" + Current.ToString(3);
+    /// <summary>What you see: "v0.1.6". The real version can be 0.1.60 so copies on 0.1.55 (which compare 55 vs 6) still see it as newer.</summary>
+    public static string CurrentText => Show(Current);
+
+    /// <summary>The real tag on GitHub ("v0.1.60"), for looking the release up.</summary>
+    public static string CurrentTag => "v" + Current.ToString(3);
+
+    /// <summary>0.1.60 shows as v0.1.6, 0.1.55 stays v0.1.55.</summary>
+    public static string Show(Version v) => $"v{v.Major}.{v.Minor}.{(v.Build >= 10 && v.Build % 10 == 0 ? v.Build / 10 : Math.Max(0, v.Build))}";
+
 
     static Version Norm(Version v) => new(v.Major, v.Minor, Math.Max(0, v.Build));
 

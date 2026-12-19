@@ -46,7 +46,7 @@ public sealed class WhatsNewDialog : Form
     public static async Task ShowFor(IWin32Window owner, bool justUpdated)
     {
         var tag = Updater.CurrentText;
-        var body = await Updater.NotesAsync(tag);
+        var body = await Updater.NotesAsync(Updater.CurrentTag);
         using var dlg = new WhatsNewDialog(justUpdated ? $"Updated to {tag}" : $"What's new in {tag}", WhatsNew.Lines(body ?? ""));
         dlg.ShowDialog(owner);
     }
