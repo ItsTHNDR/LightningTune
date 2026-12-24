@@ -7,7 +7,7 @@
 <p align="center">PC cleaner and tune-up. Finds the junk on your PC.</p>
 
 <p align="center">
-  <a href="https://github.com/ItsTHNDR/LightningTune/releases/latest"><img src="https://img.shields.io/github/v/release/ItsTHNDR/LightningTune?label=Download&color=14B8A6&style=for-the-badge" alt="Download"></a>
+  <a href="https://github.com/ItsTHNDR/LightningTune/releases/latest"><img src="https://img.shields.io/badge/dynamic/regex?url=https%3A%2F%2Fgithub.com%2FItsTHNDR%2FLightningTune%2Freleases%2Flatest&search=LightningTune%20(v%5B0-9.%5D%2B)&replace=%241&label=Download&color=14B8A6&style=for-the-badge" alt="Download"></a>
   <img src="https://img.shields.io/badge/Windows-10%20%2F%2011-1F2937?style=for-the-badge" alt="Windows 10 / 11">
 </p>
 
