@@ -10,6 +10,7 @@ public sealed class SettingsPanel : PaintedControl
     sealed record InfoItem(Func<string> Text) : Item;
     sealed record ActionItem(string Title, Func<string> Desc, Func<string> Button, Action Do, Func<bool>? IsEnabled = null) : Item;
     sealed record FolderListItem : Item;
+    sealed record AppItem(MoreApp App) : Item;
 
     readonly List<Item> items;
     readonly List<(Rectangle Rect, Item? Item, string? Option)> hits = [];
@@ -25,6 +26,15 @@ public sealed class SettingsPanel : PaintedControl
 
     /// <summary>Scrolls Check for updates into view next paint (the update popup opens the drawer there).</summary>
     public void RevealUpdates() { revealUpdates = true; Invalidate(); }
+
+    /// <summary>Scrolls to the end (screenshots only).</summary>
+    public void ToBottom()
+    {
+        using (var b = new Bitmap(Width, Height)) DrawToBitmap(b, ClientRectangle);   // finds out how long it is
+        scroll = Math.Max(0, contentHeight - Height + this.S(60));
+        Invalidate();
+    }
+
     readonly Action foldersChanged;
 
     readonly Action<Palette> themeChanged;
@@ -101,6 +111,9 @@ public sealed class SettingsPanel : PaintedControl
             new InfoItem(() => S.LastAutoClean is { } t
                 ? $"Last run {t:MMM d}, {Util.Clock(t)}, freed {Report.Fmt(S.LastAutoCleanFreed)}"
                 : "Hasn't run yet"),
+
+            new HeaderItem("MORE FROM ITSTHNDR"),
+            .. MoreApp.All.Select(a => new AppItem(a)),
         ];
     }
 
@@ -294,6 +307,7 @@ public sealed class SettingsPanel : PaintedControl
         error = null;
         UseWaitCursor = true;
         if (hit.Item is ActionItem a) a.Do();
+        else if (hit.Item is AppItem m) { if (!m.App.Open()) error = "Couldn't open the browser"; }
         else if (hit.Item is FolderListItem && hit.Option != null) RemoveFolder(hit.Option);
         else if (hit.Item is SwitchItem s) s.Set(!s.Get());
         else if (hit.Item is ChoiceItem c && hit.Option != null && hit.Option != c.Get() && !c.Set(hit.Option))
@@ -381,6 +395,22 @@ public sealed class SettingsPanel : PaintedControl
                     Theme.Text(g, a.Title, Theme.Name, Theme.TextPrimary, new Rectangle(pad, y + this.S(9), w - bw - this.S(12), this.S(22)), TextFormatFlags.VerticalCenter);
                     Theme.Text(g, a.Desc(), Theme.Small, Theme.TextSecondary, new Rectangle(pad, y + this.S(31), w - bw - this.S(12), this.S(20)), TextFormatFlags.VerticalCenter);
                     y += row.Height + this.S(2);
+                    break;
+                }
+
+                case AppItem m:
+                {
+                    int rh = this.S(62), size = this.S(36), tx = pad + size + this.S(14);
+                    int bw = Math.Max(this.S(64), TextRenderer.MeasureText("Get", Theme.Button).Width + this.S(28)), bh = this.S(30);
+                    var btn = new Rectangle(pad + w - bw, y + (rh - bh) / 2, bw, bh);
+                    g.DrawImage(m.App.Icon(size), new Rectangle(pad, y + (rh - size) / 2, size, size));
+                    Theme.FillRound(g, hits.Count == hoverHit ? Theme.AccentButtonHover : Theme.AccentButton, btn, this.S(8));
+                    hits.Add((btn, m, null));
+                    Theme.Text(g, "Get", Theme.Button, Color.White, btn, TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter);
+                    int tw = btn.X - this.S(12) - tx;
+                    Theme.Text(g, m.App.Name, Theme.Name, Theme.TextPrimary, new Rectangle(tx, y + this.S(9), tw, this.S(22)), TextFormatFlags.VerticalCenter);
+                    Theme.Text(g, m.App.About, Theme.Small, Theme.TextSecondary, new Rectangle(tx, y + this.S(31), tw, this.S(20)), TextFormatFlags.VerticalCenter);
+                    y += rh + this.S(2);
                     break;
                 }
 

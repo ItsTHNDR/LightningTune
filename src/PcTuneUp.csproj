@@ -9,7 +9,7 @@
     <ApplicationHighDpiMode>PerMonitorV2</ApplicationHighDpiMode>
     <AssemblyName>LightningTune</AssemblyName>
     <RootNamespace>PcTuneUp</RootNamespace>
-    <Version>0.1.60</Version>
+    <Version>0.1.70</Version>
     <Product>LightningTune</Product>
     <Description>LightningTune</Description>
     <!-- No designer: controls are built in code, so designer serialization hints don't apply -->
@@ -20,6 +20,7 @@
 
   <ItemGroup>
     <EmbeddedResource Include="app.ico" LogicalName="app.ico" />
+    <EmbeddedResource Include="more\*.png" LogicalName="more.%(Filename)%(Extension)" />
   </ItemGroup>
 
 </Project>

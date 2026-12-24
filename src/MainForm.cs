@@ -440,6 +440,7 @@ public sealed class MainForm : Form
             ToggleSettings(true);
             await Task.Delay(600);
             if (shotTab == 10) await settings.CheckForUpdatesAsync();
+            if (Environment.GetEnvironmentVariable("PCTUNEUP_SHOT_ARG") == "bottom") settings.ToBottom();
         }
         else
         {
