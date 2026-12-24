@@ -15,6 +15,8 @@
   <img src="screenshots/home.png" width="860" alt="Home">
 </p>
 
+<p align="center">If it helped, leave a star ⭐</p>
+
 ## Use
 Download `LightningTune.exe` from [Releases](https://github.com/ItsTHNDR/LightningTune/releases/latest) and run it.
 - **Home**: your PC health score.
